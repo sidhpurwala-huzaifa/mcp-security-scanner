@@ -174,7 +174,7 @@ def main() -> None:
 @click.option("--user-agent", default=None, help="User-Agent header sent with requests")
 def scan_cmd(url: str, spec: Optional[str], fmt: str, verbose: bool, explain_id: Optional[str], auth_type: Optional[str], auth_token: Optional[str], auth_token_file: Optional[str], token_url: Optional[str], client_id: Optional[str], client_secret: Optional[str], client_secret_file: Optional[str], scope: Optional[str], output: Optional[str], timeout: float, session_id: Optional[str], transport: str, only_health: bool, sse_endpoint: Optional[str], command: Optional[str], probe_level: str, i_have_authorization: bool, max_probes: int, throttle: float, fail_on: str, baseline: Optional[str], write_baseline: Optional[str], ca_bundle: Optional[str], insecure: bool, proxy: Optional[str], cert: Optional[str], key: Optional[str], header: Tuple[str, ...], user_agent: Optional[str]) -> None:
     if verbose and explain_id:
-        click.echo("--verbose and --explain are mutually exclusive; using --explain.", err=fmt == "json")
+        click.echo("--verbose and --explain are mutually exclusive; using --explain.", err=fmt in ("json", "sarif"))
         verbose = False
     if probe_level == "active" and not i_have_authorization:
         raise click.ClickException("--probe-level active requires --i-have-authorization")
@@ -190,7 +190,7 @@ def scan_cmd(url: str, spec: Optional[str], fmt: str, verbose: bool, explain_id:
         if not command:
             raise click.ClickException("--command is required when using --transport stdio")
         if url and url != "stdio://command":
-            click.echo("Note: --url is ignored when using stdio transport, using provided --command instead", err=fmt == "json")
+            click.echo("Note: --url is ignored when using stdio transport, using provided --command instead", err=fmt in ("json", "sarif"))
     else:
         if not url:
             raise click.ClickException("--url is required when not using stdio transport")
@@ -198,7 +198,7 @@ def scan_cmd(url: str, spec: Optional[str], fmt: str, verbose: bool, explain_id:
             raise click.ClickException("--command can only be used with --transport stdio")
 
     if transport == "sse":
-        click.echo("Legacy HTTP+SSE transport is deprecated; scanner compatibility support is experimental. Streamable HTTP still supports SSE responses.", err=fmt == "json")
+        click.echo("Legacy HTTP+SSE transport is deprecated; scanner compatibility support is experimental. Streamable HTTP still supports SSE responses.", err=fmt in ("json", "sarif"))
 
     class RealtimeTrace:
         def __init__(self, c: Console) -> None:
@@ -250,8 +250,10 @@ def scan_cmd(url: str, spec: Optional[str], fmt: str, verbose: bool, explain_id:
         def __iter__(self) -> Iterator[Dict[str, Any]]:
             return iter(self._store)
 
-    # Collect a trace for explanation mode; use realtime only in verbose
-    trace: Any = RealtimeTrace(console) if verbose else ([] if explain_id else [])
+    # Collect a trace for explanation mode; use realtime only in verbose.
+    # Keep machine-readable stdout (JSON/SARIF) free of human trace lines.
+    trace_console = console if fmt == "text" else Console(stderr=True)
+    trace: Any = RealtimeTrace(trace_console) if verbose else ([] if explain_id else [])
     auth_token = _resolve_secret(auth_token, auth_token_file, "auth token")
     client_secret = _resolve_secret(client_secret, client_secret_file, "client secret")
     try:
@@ -452,7 +454,7 @@ def scan_cmd(url: str, spec: Optional[str], fmt: str, verbose: bool, explain_id:
         message = f"Scan completed: {totals['passed']} passed; {totals['skipped']} skipped"
     else:
         message = "All checks passed"
-    click.echo(message, err=fmt == "json")
+    click.echo(message, err=fmt in ("json", "sarif"))
     sys.exit(_determine_exit_code(report, fail_on, baseline_failed))
 
 

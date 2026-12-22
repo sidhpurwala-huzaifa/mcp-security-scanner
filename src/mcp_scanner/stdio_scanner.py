@@ -137,12 +137,17 @@ class StdioClient:
         error = self._send({"jsonrpc": "2.0", "method": method, "params": params or {}})
         return error
 
-    def _read_line(self) -> tuple[Optional[str], Optional[Dict[str, Any]]]:
+    def _read_line(self, deadline: Optional[float] = None) -> tuple[Optional[str], Optional[Dict[str, Any]]]:
         """Read one line from stdout, honoring the configured timeout for real processes."""
         out_queue = getattr(self, "_stdout_queue", None)
         if out_queue is not None:
+            wait = getattr(self, "timeout", 12.0)
+            if deadline is not None:
+                wait = deadline - time.monotonic()
+                if wait <= 0:
+                    return None, {"error": "no_response", "message": "Timed out waiting for response"}
             try:
-                line = out_queue.get(timeout=getattr(self, "timeout", 12.0))
+                line = out_queue.get(timeout=wait)
             except queue.Empty:
                 return None, {
                     "error": "no_response",
@@ -182,7 +187,9 @@ class StdioClient:
         has_queue = getattr(self, "_stdout_queue", None) is not None
         deadline = time.monotonic() + getattr(self, "timeout", 12.0)
         while True:
-            line, read_error = self._read_line()
+            if time.monotonic() >= deadline:
+                return {"error": "no_response", "message": "Timed out waiting for matching response"}
+            line, read_error = self._read_line(deadline)
             if read_error:
                 return read_error
             assert line is not None
@@ -201,8 +208,6 @@ class StdioClient:
                 return parsed
             if "id" not in parsed and "method" in parsed:
                 continue
-            if time.monotonic() >= deadline:
-                return {"error": "no_response", "message": "Timed out waiting for matching response"}
 
     def close(self) -> None:
         try:

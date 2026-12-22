@@ -208,14 +208,16 @@ class _ProbeContext:
     def passive(self) -> bool:
         return self.level == "passive"
 
-    def take(self, method: str, params: Dict[str, Any]) -> None:
+    def take(self, method: str, params: Dict[str, Any], **extra: Any) -> None:
         self.count += 1
         if self.count > self.max_probes:
             raise RuntimeError(f"probe budget exhausted ({self.max_probes} requested)")
         if self.throttle > 0:
             time.sleep(self.throttle)
         if self.log is not None:
-            self.log.append({"transport": "http", "method": method, "params": params})
+            entry = {"transport": "http", "method": method, "params": params}
+            entry.update(extra)
+            self.log.append(entry)
 
 
 def _append_unimplemented(findings: List[Finding], spec_index: Dict[str, SpecCheck]) -> None:
@@ -262,76 +264,101 @@ def _fetch_metadata(client: httpx.Client, url: str) -> Tuple[str, Optional[str],
     return "error", f"HTTP {response.status_code}", None
 
 
-def _oauth_finding(client: httpx.Client, base_url: str, spec: SpecCheck, headers) -> Finding:
-    origin = f"{urlparse(base_url).scheme}://{urlparse(base_url).netloc}"
-    prm_state, prm_msg, prm_data = _fetch_metadata(
-        client, origin + "/.well-known/oauth-protected-resource"
+def _valid_issuer_url(value: Any) -> bool:
+    if not _valid_http_url(value):
+        return False
+    parsed = urlparse(value)
+    return parsed.username is None and parsed.password is None and not parsed.fragment
+
+
+def _oauth_finding(
+    base_url: str,
+    spec: SpecCheck,
+    headers,
+    timeout: float = 12.0,
+    client_kwargs: Optional[Dict[str, Any]] = None,
+) -> Finding:
+    # OAuth metadata is public; never send the target's credentials to it or to
+    # an authorization server advertised by protected-resource metadata.
+    metadata_client = _make_client(
+        _unauth_headers(headers), timeout, client_kwargs, follow_redirects=False
     )
-    auth_state, auth_msg, auth_data = _fetch_metadata(
-        client, origin + "/.well-known/oauth-authorization-server"
-    )
-    prm_applicable = prm_state == "ok" and isinstance(prm_data, dict) and any(
-        key in prm_data for key in ("authorization_servers", "resource", "bearer_methods_supported")
-    )
-    auth_applicable = auth_state == "ok" and isinstance(auth_data, dict) and any(
-        key in auth_data
-        for key in ("authorization_endpoint", "token_endpoint", "code_challenge_methods_supported", "issuer")
-    )
-    base_details = f"prm={prm_state}({prm_msg or 'ok'}); auth={auth_state}({auth_msg or 'ok'})"
-    prm_data = prm_data or {}
-    if not prm_applicable and not auth_applicable:
-        if prm_state in ("error", "malformed") or auth_state in ("error", "malformed"):
-            return _unevaluated(spec, Outcome.error, _diagnostic(base_details, headers))
-        return _unevaluated(
-            spec, Outcome.skipped,
-            _diagnostic(base_details + "; OAuth metadata is not advertised by this server", headers),
+    try:
+        origin = f"{urlparse(base_url).scheme}://{urlparse(base_url).netloc}"
+        prm_state, prm_msg, prm_data = _fetch_metadata(
+            metadata_client, origin + "/.well-known/oauth-protected-resource"
         )
+        auth_state, auth_msg, auth_data = _fetch_metadata(
+            metadata_client, origin + "/.well-known/oauth-authorization-server"
+        )
+        prm_applicable = prm_state == "ok" and isinstance(prm_data, dict) and any(
+            key in prm_data for key in ("authorization_servers", "resource", "bearer_methods_supported")
+        )
+        auth_applicable = auth_state == "ok" and isinstance(auth_data, dict) and any(
+            key in auth_data
+            for key in ("authorization_endpoint", "token_endpoint", "code_challenge_methods_supported", "issuer")
+        )
+        base_details = f"prm={prm_state}({prm_msg or 'ok'}); auth={auth_state}({auth_msg or 'ok'})"
+        prm_data = prm_data or {}
+        if not prm_applicable and not auth_applicable:
+            if prm_state in ("error", "malformed") or auth_state in ("error", "malformed"):
+                return _unevaluated(spec, Outcome.error, _diagnostic(base_details, headers))
+            return _unevaluated(
+                spec, Outcome.skipped,
+                _diagnostic(base_details + "; OAuth metadata is not advertised by this server", headers),
+            )
 
-    problems: List[str] = []
-    if prm_applicable:
-        resource = prm_data.get("resource")
-        if resource is not None:
-            if not isinstance(resource, str) or not _same_origin(resource, base_url):
-                problems.append("protected-resource metadata resource does not match the target origin")
-        servers = prm_data.get("authorization_servers")
-        if auth_data is None and isinstance(servers, list) and servers:
-            if not all(isinstance(server, str) and server for server in servers):
-                problems.append("protected-resource metadata authorization_servers is malformed")
-            else:
-                issuer = servers[0].rstrip("/")
-                auth_state, auth_msg, auth_data = _fetch_metadata(
-                    client, issuer + "/.well-known/oauth-authorization-server"
-                )
-                auth_applicable = auth_state == "ok" and isinstance(auth_data, dict)
-                base_details += f"; issuer={auth_state}({auth_msg or 'ok'})"
-    if not auth_applicable or not isinstance(auth_data, dict):
-        problems.append(f"authorization server metadata unavailable ({auth_state}: {auth_msg or 'ok'})")
-    else:
-        for field in ("token_endpoint", "authorization_endpoint"):
-            if not _valid_http_url(auth_data.get(field)):
-                problems.append(f"{field} is missing or not an absolute http(s) URL")
-        pkce = auth_data.get("code_challenge_methods_supported")
-        if not isinstance(pkce, list) or "S256" not in pkce:
-            problems.append("code_challenge_methods_supported does not include S256 (PKCE)")
-        methods = auth_data.get("token_endpoint_auth_methods_supported")
-        if methods is not None and (
-            not isinstance(methods, list) or not all(isinstance(m, str) for m in methods)
-        ):
-            problems.append("token_endpoint_auth_methods_supported is malformed")
+        problems: List[str] = []
+        if prm_applicable:
+            resource = prm_data.get("resource")
+            if resource is not None:
+                if not isinstance(resource, str) or not _same_origin(resource, base_url):
+                    problems.append("protected-resource metadata resource does not match the target origin")
+            servers = prm_data.get("authorization_servers")
+            if auth_data is None and isinstance(servers, list) and servers:
+                if not all(isinstance(server, str) and server for server in servers):
+                    problems.append("protected-resource metadata authorization_servers is malformed")
+                elif not _valid_issuer_url(servers[0]):
+                    problems.append(
+                        "protected-resource metadata authorization_servers entry is not a safe absolute http(s) URL"
+                    )
+                else:
+                    issuer = servers[0].rstrip("/")
+                    auth_state, auth_msg, auth_data = _fetch_metadata(
+                        metadata_client, issuer + "/.well-known/oauth-authorization-server"
+                    )
+                    auth_applicable = auth_state == "ok" and isinstance(auth_data, dict)
+                    base_details += f"; issuer={auth_state}({auth_msg or 'ok'})"
+        if not auth_applicable or not isinstance(auth_data, dict):
+            problems.append(f"authorization server metadata unavailable ({auth_state}: {auth_msg or 'ok'})")
+        else:
+            for field in ("token_endpoint", "authorization_endpoint"):
+                if not _valid_http_url(auth_data.get(field)):
+                    problems.append(f"{field} is missing or not an absolute http(s) URL")
+            pkce = auth_data.get("code_challenge_methods_supported")
+            if not isinstance(pkce, list) or "S256" not in pkce:
+                problems.append("code_challenge_methods_supported does not include S256 (PKCE)")
+            methods = auth_data.get("token_endpoint_auth_methods_supported")
+            if methods is not None and (
+                not isinstance(methods, list) or not all(isinstance(m, str) for m in methods)
+            ):
+                problems.append("token_endpoint_auth_methods_supported is malformed")
 
-    keys = list((auth_data or {}).keys())[:6]
-    details = _diagnostic(
-        base_details + f"; keys={keys}" + ("; " + "; ".join(problems) if problems else ""), headers
-    )
-    evidence = {
-        "protected_resource_status": prm_state,
-        "authorization_server_status": auth_state,
-        "problems": problems,
-        "keys": keys,
-    }
-    if problems:
-        return _finding(spec, passed=False, details=details, evidence=evidence)
-    return _finding(spec, passed=True, details=details, evidence=evidence)
+        keys = list((auth_data or {}).keys())[:6]
+        details = _diagnostic(
+            base_details + f"; keys={keys}" + ("; " + "; ".join(problems) if problems else ""), headers
+        )
+        evidence = {
+            "protected_resource_status": prm_state,
+            "authorization_server_status": auth_state,
+            "problems": problems,
+            "keys": keys,
+        }
+        if problems:
+            return _finding(spec, passed=False, details=details, evidence=evidence)
+        return _finding(spec, passed=True, details=details, evidence=evidence)
+    finally:
+        metadata_client.close()
 
 
 def scan_http_base(
@@ -342,9 +369,12 @@ def scan_http_base(
     verbose: bool = False,
     timeout: float = 12.0,
     client_kwargs: Optional[Dict[str, Any]] = None,
+    probe_level: str = "safe",
+    probe_context: Optional[_ProbeContext] = None,
 ) -> List[Finding]:
     findings: List[Finding] = []
     client = _make_client(headers, timeout, client_kwargs)
+    origin_probes = probe_context or _ProbeContext(level=probe_level)
 
     # T-02 TLS enforcement & HSTS
     t02 = spec_index.get("T-02")
@@ -356,60 +386,69 @@ def scan_http_base(
     # T-01 Origin / Host validation against the actual MCP POST endpoint.
     t01 = spec_index.get("T-01")
     if t01:
-        try:
-            payload = {
-                "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                "params": {
-                    "protocolVersion": "2025-06-18",
-                    "capabilities": {},
-                    "clientInfo": {"name": "mcp-security-scanner", "version": "1"},
-                },
-            }
-            base_headers = dict(headers or {})
-            control = client.post(base_url, json=payload, headers=base_headers, follow_redirects=False)
-            control_status = control.status_code
-            if control_status in (404, 405):
-                findings.append(
-                    _unevaluated(
-                        t01, Outcome.skipped,
-                        f"MCP POST endpoint unavailable (HTTP {control_status}); Origin check not evaluated",
-                    )
-                )
-            elif control_status >= 500:
-                findings.append(
-                    _unevaluated(t01, Outcome.error, f"HTTP {control_status}; Origin probe could not be evaluated")
-                )
-            else:
-                probes = {
-                    "forged_origin": {**base_headers, "Origin": "http://evil.tld"},
-                    "null_origin": {**base_headers, "Origin": "null"},
-                    "forged_host": {**base_headers, "Host": "evil.tld"},
+        if probe_level == "passive":
+            findings.append(
+                _unevaluated(t01, Outcome.skipped, "Skipped: Origin probes disabled at probe level passive")
+            )
+        else:
+            try:
+                payload = {
+                    "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-06-18",
+                        "capabilities": {},
+                        "clientInfo": {"name": "mcp-security-scanner", "version": "1"},
+                    },
                 }
-                statuses: Dict[str, int] = {}
-                for name, probe_headers in probes.items():
-                    response = client.post(
-                        base_url, json=payload, headers=probe_headers, follow_redirects=False
-                    )
-                    statuses[name] = response.status_code
-                failures = [name for name, status in statuses.items() if 200 <= status < 400]
-                inconclusive = [name for name, status in statuses.items() if status >= 500]
-                details = f"control={control_status}; " + ", ".join(
-                    f"{name}={status}" for name, status in statuses.items()
-                )
-                if inconclusive:
+                base_headers = dict(headers or {})
+                origin_probes.take("initialize", payload, check="T-01", variant="control")
+                control = client.post(base_url, json=payload, headers=base_headers, follow_redirects=False)
+                control_status = control.status_code
+                if control_status in (404, 405):
                     findings.append(
-                        _unevaluated(t01, Outcome.error, f"{details}; probe could not be evaluated")
+                        _unevaluated(
+                            t01, Outcome.skipped,
+                            f"MCP POST endpoint unavailable (HTTP {control_status}); Origin check not evaluated",
+                        )
                     )
-                elif failures:
+                elif control_status >= 500:
                     findings.append(
-                        _finding(t01, passed=False, details=details, evidence=statuses)
+                        _unevaluated(t01, Outcome.error, f"HTTP {control_status}; Origin probe could not be evaluated")
                     )
                 else:
-                    findings.append(
-                        _finding(t01, passed=True, details=details, evidence=statuses)
+                    forged_headers = {
+                        "forged_origin": {**base_headers, "Origin": "http://evil.tld"},
+                        "null_origin": {**base_headers, "Origin": "null"},
+                        "forged_host": {**base_headers, "Host": "evil.tld"},
+                    }
+                    statuses: Dict[str, int] = {}
+                    for name, probe_headers in forged_headers.items():
+                        origin_probes.take("initialize", payload, check="T-01", variant=name)
+                        response = client.post(
+                            base_url, json=payload, headers=probe_headers, follow_redirects=False
+                        )
+                        statuses[name] = response.status_code
+                    failures = [name for name, status in statuses.items() if 200 <= status < 400]
+                    inconclusive = [name for name, status in statuses.items() if status >= 500]
+                    details = f"control={control_status}; " + ", ".join(
+                        f"{name}={status}" for name, status in statuses.items()
                     )
-        except Exception as exc:  # noqa: BLE001
-            findings.append(_unevaluated(t01, Outcome.error, _diagnostic(f"{type(exc).__name__}: {exc}", headers)))
+                    if inconclusive:
+                        findings.append(
+                            _unevaluated(t01, Outcome.error, f"{details}; probe could not be evaluated")
+                        )
+                    elif failures:
+                        findings.append(
+                            _finding(t01, passed=False, details=details, evidence=statuses)
+                        )
+                    else:
+                        findings.append(
+                            _finding(t01, passed=True, details=details, evidence=statuses)
+                        )
+            except Exception as exc:  # noqa: BLE001
+                findings.append(
+                    _unevaluated(t01, Outcome.error, _diagnostic(f"{type(exc).__name__}: {exc}", headers))
+                )
 
     # KF-03 Unsafe bind address is not inferable from a remote HTTP scan.
     kf03 = spec_index.get("KF-03")
@@ -506,13 +545,14 @@ def run_full_http_checks(
         findings.extend(scan_http_base(
             base_url, spec_index, headers=headers, trace=trace, verbose=verbose,
             timeout=timeout, client_kwargs=client_kwargs,
+            probe_level=probe_level, probe_context=probes,
         ))
 
         # A-02: OAuth metadata applicability and validation
         a02 = spec_index.get("A-02")
         if a02:
             try:
-                findings.append(_oauth_finding(client, base_url, a02, headers))
+                findings.append(_oauth_finding(base_url, a02, headers, timeout=timeout, client_kwargs=client_kwargs))
             except Exception as exc:  # noqa: BLE001
                 findings.append(_unevaluated(a02, Outcome.error, _diagnostic(f"{type(exc).__name__}: {exc}", headers)))
 
@@ -538,65 +578,81 @@ def run_full_http_checks(
         # A-01: unauthenticated access, using a separate credential-free client.
         a01 = spec_index.get("A-01")
         if a01:
-            with probe_boundary(a01):
-                try:
-                    anon_headers = _unauth_headers(headers)
-                    with _make_client(anon_headers, timeout, client_kwargs, follow_redirects=False) as anon:
-                        _set_mcp_http_headers(anon)
-                        if session.transport == "sse":
-                            with anon.stream(
-                                "GET", session.sse_url,
-                                headers={"Accept": "text/event-stream"},
-                            ) as response:
-                                status = response.status_code
-                        else:
-                            payload = {"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}}
-                            with anon.stream("POST", msg_url_cache, json=payload) as response:
-                                status = response.status_code
-                    if status not in (401, 403) and not 200 <= status < 300:
-                        raise RuntimeError(f"HTTP {status}; authentication probe could not be evaluated")
-                    findings.append(
-                        _finding(
-                            a01, passed=status in (401, 403),
-                            details=f"status={status}",
-                            evidence={"status": status, "used_credentials": False},
+            if probes.passive:
+                findings.append(
+                    _unevaluated(a01, Outcome.skipped, "Skipped: authentication probe disabled at probe level passive")
+                )
+            else:
+                with probe_boundary(a01):
+                    try:
+                        anon_headers = _unauth_headers(headers)
+                        with _make_client(anon_headers, timeout, client_kwargs, follow_redirects=False) as anon:
+                            _set_mcp_http_headers(anon)
+                            if session.transport == "sse":
+                                probes.take("GET", {}, check="A-01", unauthenticated=True)
+                                with anon.stream(
+                                    "GET", session.sse_url,
+                                    headers={"Accept": "text/event-stream"},
+                                ) as response:
+                                    status = response.status_code
+                            else:
+                                payload = {"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}}
+                                probes.take("tools/list", payload, check="A-01", unauthenticated=True)
+                                with anon.stream("POST", msg_url_cache, json=payload) as response:
+                                    status = response.status_code
+                        if status not in (401, 403) and not 200 <= status < 300:
+                            raise RuntimeError(f"HTTP {status}; authentication probe could not be evaluated")
+                        findings.append(
+                            _finding(
+                                a01, passed=status in (401, 403),
+                                details=f"status={status}",
+                                evidence={"status": status, "used_credentials": False},
+                            )
                         )
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    findings.append(_unevaluated(a01, Outcome.error, _diagnostic(f"{type(exc).__name__}: {exc}", headers)))
+                    except Exception as exc:  # noqa: BLE001
+                        findings.append(_unevaluated(a01, Outcome.error, _diagnostic(f"{type(exc).__name__}: {exc}", headers)))
 
         # T-03: Session identifier handling (best-effort)
         t03 = spec_index.get("T-03")
         if t03:
-            with probe_boundary(t03):
-                try:
-                    # For legacy SSE sessions, skip tampering to avoid invalidating the server session
-                    if session.transport == "sse":
-                        findings.append(_unevaluated(t03, Outcome.skipped, "Session tampering skipped on legacy SSE transport"))
-                    else:
-                        status_init, init_probe = _post_json(msg_url_cache, {"jsonrpc": "2.0", "id": 4, "method": "initialize", "params": {}})
-                        if status_init not in (400, 401, 403):
-                            problem = ProbeOutcome(status_init, init_probe).problem(denied_rpc_codes=(-32600, -32602))
-                            if problem:
-                                raise RuntimeError(problem)
-                        bad_headers = httpx.Headers(client.headers)
-                        bad_headers["Mcp-Session-Id"] = "tampered-session"
-                        if verbose and trace is not None:
-                            trace.append({"transport": "http", "direction": "send", "request": {"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": {}}, "url": msg_url_cache, "note": "altered session id"})
-                        with client.stream("POST", msg_url_cache, json={"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": {}}, headers=bad_headers) as bad:
-                            pass  # This probe needs only the status, never an open SSE body.
-                        if bad.status_code not in (400, 401, 403, 404) and not 200 <= bad.status_code < 300:
-                            raise RuntimeError(f"HTTP {bad.status_code}; session probe could not be evaluated")
-                        rejects_bad = bad.status_code in (400, 401, 403, 404)
-                        findings.append(
-                            _finding(
-                                t03, passed=rejects_bad,
-                                details=f"bad_status={bad.status_code}",
-                                evidence={"bad_status": bad.status_code, "rejects_invalid_session": rejects_bad},
+            if probes.passive:
+                findings.append(
+                    _unevaluated(t03, Outcome.skipped, "Skipped: session tampering probe disabled at probe level passive")
+                )
+            else:
+                with probe_boundary(t03):
+                    try:
+                        # For legacy SSE sessions, skip tampering to avoid invalidating the server session
+                        if session.transport == "sse":
+                            findings.append(_unevaluated(t03, Outcome.skipped, "Session tampering skipped on legacy SSE transport"))
+                        else:
+                            init_payload = {"jsonrpc": "2.0", "id": 4, "method": "initialize", "params": {}}
+                            probes.take("initialize", init_payload, check="T-03", variant="initialize")
+                            status_init, init_probe = _post_json(msg_url_cache, init_payload)
+                            if status_init not in (400, 401, 403):
+                                problem = ProbeOutcome(status_init, init_probe).problem(denied_rpc_codes=(-32600, -32602))
+                                if problem:
+                                    raise RuntimeError(problem)
+                            bad_headers = httpx.Headers(client.headers)
+                            bad_headers["Mcp-Session-Id"] = "tampered-session"
+                            tamper_payload = {"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": {}}
+                            probes.take("tools/list", tamper_payload, check="T-03", tampered_session=True)
+                            if verbose and trace is not None:
+                                trace.append({"transport": "http", "direction": "send", "request": tamper_payload, "url": msg_url_cache, "note": "altered session id"})
+                            with client.stream("POST", msg_url_cache, json=tamper_payload, headers=bad_headers) as bad:
+                                pass  # This probe needs only the status, never an open SSE body.
+                            if bad.status_code not in (400, 401, 403, 404) and not 200 <= bad.status_code < 300:
+                                raise RuntimeError(f"HTTP {bad.status_code}; session probe could not be evaluated")
+                            rejects_bad = bad.status_code in (400, 401, 403, 404)
+                            findings.append(
+                                _finding(
+                                    t03, passed=rejects_bad,
+                                    details=f"bad_status={bad.status_code}",
+                                    evidence={"bad_status": bad.status_code, "rejects_invalid_session": rejects_bad},
+                                )
                             )
-                        )
-                except Exception as exc:  # noqa: BLE001
-                    findings.append(_unevaluated(t03, Outcome.error, _diagnostic(f"{type(exc).__name__}: {exc}", headers)))
+                    except Exception as exc:  # noqa: BLE001
+                        findings.append(_unevaluated(t03, Outcome.error, _diagnostic(f"{type(exc).__name__}: {exc}", headers)))
 
         # rpc using discovered endpoint only
         def rpc(method: str, params: Dict[str, object]) -> Dict[str, object]:
