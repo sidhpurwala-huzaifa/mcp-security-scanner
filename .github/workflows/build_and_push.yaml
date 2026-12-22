@@ -71,7 +71,7 @@ jobs:
       - name: Push To quay.io
         if: steps.meta.outputs.push == 'true'
         id: push-to-quay
-        uses: redhat-actions/push-to-registry@5860fc963bf8f2b3221773a023141612f010c469 # v2
+        uses: redhat-actions/push-to-registry@8574edeb4472e7345a0730cd12948183718000d3 # v3.0.1
         with:
           image: ${{ steps.build-image.outputs.image }}
           tags: ${{ steps.build-image.outputs.tags }}
