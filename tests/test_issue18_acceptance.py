@@ -43,7 +43,7 @@ def test_active_probe_http_failure_is_not_security_pass(monkeypatch, check):
         return httpx.Response(503, json={'error': {'message': 'backend unavailable'}})
     install(monkeypatch, handle)
     spec = load_spec()
-    findings = http_checks.run_full_http_checks('https://test/mcp', {check: spec[check]}, transport='http')
+    findings = http_checks.run_full_http_checks('https://test/mcp', {check: spec[check]}, transport='http', probe_level='active')
     assert len(findings) == 1
     assert findings[0].status == 'error', findings[0].model_dump()
 

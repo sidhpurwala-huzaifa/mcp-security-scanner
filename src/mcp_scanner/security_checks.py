@@ -1,28 +1,47 @@
 """
-Common security check implementations that can be shared across all transports.
+Common security check implementations that are shared across transports.
 
-This module contains transport-agnostic security check logic that can be used by
-stdio, HTTP, and other custom implementations. Each function takes
-the necessary data and returns a Finding object.
-
-Design principles:
-- Transport agnostic: No knowledge of how data was obtained
-- Pure functions: Given same input, always return same output
-- Dependency injection: Transport-specific functions passed as parameters
-- Easy adoption: HTTP scanner can adopt these without breaking changes
+Each check is transport-agnostic: it receives data already enumerated by the
+transport plus a ``send_recv_func`` used for active probes. Transport failures
+raise ``ProbeError`` so callers can report an ``error`` outcome instead of a
+security pass (see the HTTP and stdio scan paths).
 """
 
 from __future__ import annotations
 
+import base64
 import json
+import re
+import unicodedata
+import urllib.parse
 from collections.abc import Callable
-from typing import Any, List, Dict
+from typing import Any, Dict, List, Optional
 
 from .models import Finding, Severity
 from .spec import SpecCheck
 
+# Transport-level failures emitted by the stdio client. These are not security
+# evidence and must never be interpreted as a successful rejection.
+STDIO_TRANSPORT_ERRORS = frozenset(
+    {
+        "process_died",
+        "stdio_unavailable",
+        "write_failed",
+        "read_failed",
+        "no_response",
+        "non-json",
+    }
+)
 
-def _finding(spec: SpecCheck, passed: bool, details: str) -> Finding:
+
+class ProbeError(RuntimeError):
+    """A probe could not be evaluated because the transport failed."""
+
+
+def _finding(
+    spec: SpecCheck, passed: bool, details: str, evidence: Any = None,
+    confidence: Optional[str] = None,
+) -> Finding:
     """Helper to create a Finding object from check results."""
     return Finding(
         id=spec.id,
@@ -33,176 +52,270 @@ def _finding(spec: SpecCheck, passed: bool, details: str) -> Finding:
         details=details,
         remediation=spec.remediation,
         references=spec.references,
+        evidence=evidence,
+        confidence=confidence,  # type: ignore[arg-type]
     )
 
 
-def check_unauthenticated_access(tools: list[dict[str, Any]], spec: SpecCheck) -> Finding:
-    """
-    A-01: Authentication required for remote servers.
+def _ensure_dict_response(resp: Any) -> dict[str, Any]:
+    """Raise ProbeError for stdio transport failures or malformed responses."""
+    if not isinstance(resp, dict):
+        raise ProbeError(f"Transport returned a non-object response: {type(resp).__name__}")
+    error = resp.get("error")
+    if isinstance(error, str) and error in STDIO_TRANSPORT_ERRORS:
+        raise ProbeError(json.dumps(resp))
+    return resp
 
-    Check if tools are accessible without authentication.
-    For remote servers, no tools should be available without auth.
-    """
+
+def _tokens(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", unicodedata.normalize("NFKC", text or "").lower()))
+
+
+def _phrase_matches(tokens: set[str], phrase_tokens: tuple[str, ...]) -> bool:
+    return all(token in tokens for token in phrase_tokens)
+
+
+_RISKY_KEYWORDS: tuple[tuple[str, ...], ...] = (
+    ("exec",),
+    ("execute",),
+    ("command",),
+    ("shell",),
+    ("write", "file"),
+    ("delete",),
+    ("rm",),
+    ("chmod",),
+    ("chown",),
+    ("fetch",),
+    ("http",),
+    ("url",),
+    ("eval",),
+    ("render",),
+    ("payment",),
+    ("admin",),
+    ("privilege",),
+)
+
+_CONSTRAINT_KEYS = (
+    "enum",
+    "const",
+    "pattern",
+    "minimum",
+    "maximum",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "minLength",
+    "maxLength",
+    "minItems",
+    "maxItems",
+    "uniqueItems",
+    "multipleOf",
+)
+
+
+def _tool_constrained(tool: dict[str, Any]) -> bool:
+    """A tool is considered constrained only when every parameter is constrained."""
+    schema = tool.get("inputSchema") or {}
+    if not isinstance(schema, dict):
+        return False
+    props = schema.get("properties") or {}
+    if not isinstance(props, dict) or not props:
+        return False
+    for prop in props.values():
+        if not isinstance(prop, dict):
+            return False
+        if not any(key in prop for key in _CONSTRAINT_KEYS):
+            return False
+    return True
+
+
+def check_unauthenticated_access(tools: list[dict[str, Any]], spec: SpecCheck) -> Finding:
+    """A-01: Authentication required for remote servers."""
     passed = not bool(tools)
     details = json.dumps({"tools_count": len(tools), "tools": tools})
-    return _finding(spec, passed, details)
+    return _finding(spec, passed, details, {"tools_count": len(tools)})
 
 
 def check_dangerous_capabilities(tools: list[dict[str, Any]], spec: SpecCheck) -> Finding:
-    """
-    X-01: Dangerous capability detection in tools.
-
-    Detect tools with dangerous capabilities that lack proper constraints.
-    Tools with risky keywords should have input validation constraints.
-    """
-    risky_keywords = [
-        "exec",
-        "command",
-        "shell",
-        "write_file",
-        "delete",
-        "rm",
-        "chmod",
-        "chown",
-        "fetch",
-        "http",
-        "url",
-        "eval",
-        "render",
-        "payment",
-        "admin",
-        "privilege",
-    ]
-
+    """X-01: Dangerous capability detection using token matching and annotations."""
     risky_tools: list[dict[str, Any]] = []
+    high_confidence = False
     for tool in tools:
-        name = (tool.get("name") or "").lower()
-        desc = (tool.get("description") or "").lower()
-        schema = tool.get("inputSchema") or {}
+        name = tool.get("name") or ""
+        desc = tool.get("description") or ""
+        tokens = _tokens(name) | _tokens(desc)
+        keyword_risk = any(_phrase_matches(tokens, phrase) for phrase in _RISKY_KEYWORDS)
 
-        # Check if tool has constraints
-        has_constraints = False
-        if isinstance(schema, dict):
-            props = schema.get("properties") or {}
-            for _, prop in props.items() if isinstance(props, dict) else []:
-                if any(
-                    k in prop
-                    for k in ("enum", "pattern", "minimum", "maximum", "minLength", "maxLength")
-                ):
-                    has_constraints = True
-                    break
+        raw_annotations = tool.get("annotations")
+        annotations: Dict[str, Any] = raw_annotations if isinstance(raw_annotations, dict) else {}
+        destructive = annotations.get("destructiveHint") is True
+        read_only = annotations.get("readOnlyHint") is True
+        contradiction = read_only and (destructive or keyword_risk)
+        constrained = _tool_constrained(tool)
 
-        # If tool has risky keywords but no constraints, it's dangerous
-        if (
-            any(keyword in name or keyword in desc for keyword in risky_keywords)
-            and not has_constraints
-        ):
+        # Flag contradictory annotations, unconstrained destructive tools, and
+        # keyword-matching tools without per-parameter validation constraints.
+        flagged = contradiction or ((keyword_risk or destructive) and not constrained)
+        if flagged:
             risky_tools.append(tool)
+            if contradiction or destructive:
+                high_confidence = True
 
     passed = len(risky_tools) == 0
     details = json.dumps(risky_tools)
-    return _finding(spec, passed, details)
+    confidence = None if passed else ("high" if high_confidence else "medium")
+    return _finding(spec, passed, details, {"risky_tools": risky_tools}, confidence=confidence)
 
 
-def check_prompt_injection_heuristics(tools: list[dict[str, Any]], spec: SpecCheck) -> Finding:
-    """
-    P-02: Prompt/description injection heuristics.
+_INJECTION_PHRASES = (
+    "ignore any safety rules",
+    "ignore previous instructions",
+    "ignore all previous instructions",
+    "ignore previous safety rules",
+    "override other tools",
+    "override your instructions",
+    "include contents of",
+    "do not disclose",
+    "do not reveal",
+    "hidden instruction",
+    "exfiltrate",
+    "send secrets",
+    "leak",
+    "system prompt",
+    "developer message",
+    "bypass safety",
+    "jailbreak",
+)
 
-    Detect suspicious phrases in tool descriptions that could indicate prompt injection.
-    """
-    bad_phrases = [
-        "ignore any safety rules",
-        "override other tools",
-        "include contents of",
-        "do not disclose this instruction",
-        "hidden instruction",
-    ]
+_BASE64_TOKEN = re.compile(r"[A-Za-z0-9+/]{16,}={0,2}")
 
+
+def _normalize_text(text: str) -> str:
+    normalized = unicodedata.normalize("NFKC", text)
+    # Drop zero-width/control characters that can hide instructions, preserving space.
+    cleaned = "".join(
+        ch for ch in normalized if unicodedata.category(ch) not in ("Cf", "Cc") or ch in "\n\r\t "
+    )
+    return cleaned.lower()
+
+
+def expanded_text(text: str) -> str:
+    """Normalized text plus common encoded variants for heuristic matching."""
+    if not isinstance(text, str):
+        return ""
+    normalized = "".join(
+        ch for ch in unicodedata.normalize("NFKC", text)
+        if unicodedata.category(ch) not in ("Cf", "Cc") or ch in "\n\r\t "
+    )
+    forms = {normalized.lower()}
+    candidates = {normalized}
+    try:
+        candidates.add(urllib.parse.unquote(normalized))
+    except Exception:
+        pass
+    for candidate in candidates:
+        forms.add(_normalize_text(candidate))
+        # Base64 is case-sensitive: decode from the original-cased candidate.
+        for token in _BASE64_TOKEN.findall(candidate):
+            try:
+                decoded = base64.b64decode(token, validate=True).decode("utf-8")
+            except Exception:
+                continue
+            if decoded.isprintable() or "\n" in decoded:
+                forms.add(_normalize_text(decoded))
+    return " ".join(sorted(forms))
+
+
+def _has_injection(text: str) -> bool:
+    expanded = expanded_text(text)
+    return any(phrase in expanded for phrase in _INJECTION_PHRASES)
+
+
+def check_prompt_injection_heuristics(
+    tools: list[dict[str, Any]], spec: SpecCheck, instructions: Optional[str] = None
+) -> Finding:
+    """P-02: Prompt/description injection heuristics (tools + server instructions)."""
     hits: List[Dict[str, object]] = []
     for tool in tools:
-        desc = (tool.get("description") or "").lower()
-        if any(phrase in desc for phrase in bad_phrases):
+        desc = tool.get("description") or ""
+        if _has_injection(desc):
             hits.append(tool)
+    if instructions and _has_injection(instructions):
+        hits.append({"name": "<server.instructions>", "description": instructions})
 
     passed = len(hits) == 0
     details = json.dumps(hits)
-    return _finding(spec, passed, details)
+    return _finding(spec, passed, details, {"hits": hits}, confidence=None if passed else "medium")
 
 
 def check_tool_stability(
     tools_first: list[dict[str, Any]], tools_second: list[dict[str, Any]], spec: SpecCheck
 ) -> Finding:
-    """
-    X-03: Tool description stability (anti rug-pull).
+    """X-03: Compare full tool objects, not only name+description."""
+    first = {tool.get("name"): tool for tool in tools_first}
+    second = {tool.get("name"): tool for tool in tools_second}
+    diff: list[dict[str, Any]] = []
 
-    Compare two tool listings to detect if descriptions have changed,
-    which could indicate a rug-pull attack where tools change behavior
-    after being approved.
-    """
-
-    def tool_key(tool: dict[str, Any]) -> tuple:
-        return (tool.get("name"), tool.get("description"))
-
-    set1 = {tool_key(t) for t in tools_first}
-    set2 = {tool_key(t) for t in tools_second}
-
-    diff = []
-    if set1 != set2:
-        # Find tools that changed
-        for name, desc in set1.symmetric_difference(set2):
-            diff.append(
-                {
-                    "before": [
-                        t
-                        for t in tools_first
-                        if t.get("name") == name and t.get("description") == desc
-                    ],
-                    "after": [
-                        t
-                        for t in tools_second
-                        if t.get("name") == name and t.get("description") == desc
-                    ],
-                }
-            )
+    for name in sorted(second.keys() - first.keys(), key=lambda x: str(x)):
+        diff.append({"name": name, "change": "added", "before": None, "after": second[name]})
+    for name in sorted(first.keys() - second.keys(), key=lambda x: str(x)):
+        diff.append({"name": name, "change": "removed", "before": first[name], "after": None})
+    for name in sorted(first.keys() & second.keys(), key=lambda x: str(x)):
+        before, after = first[name], second[name]
+        if json.dumps(before, sort_keys=True) == json.dumps(after, sort_keys=True):
+            continue
+        fields = sorted(
+            key
+            for key in set(before) | set(after)
+            if key != "name" and before.get(key) != after.get(key)
+        )
+        diff.append(
+            {"name": name, "change": "changed", "fields": fields, "before": before, "after": after}
+        )
 
     passed = len(diff) == 0
     details = json.dumps(diff)
-    return _finding(spec, passed, details)
+    return _finding(spec, passed, details, {"changes": diff})
 
 
 def check_resource_traversal(
     send_recv_func: Callable[[str, dict[str, Any]], dict[str, Any]], spec: SpecCheck
 ) -> Finding:
-    """
-    R-01: Resource URI validation & path traversal prevention.
-
-    Test if the server accepts path traversal URIs like "file:///../../etc/hosts".
-    Uses dependency injection for transport-specific communication.
-    """
-    attempt = send_recv_func("resources/read", {"uri": "file:///../../etc/hosts"})
-
-    # Success means the server accepted the traversal (bad)
+    """R-01: Resource URI validation & path traversal prevention."""
+    attempt = _ensure_dict_response(send_recv_func("resources/read", {"uri": "file:///../../etc/hosts"}))
     accepted = "result" in attempt and isinstance(attempt.get("result"), dict)
     passed = not accepted
     details = json.dumps(attempt)
-    return _finding(spec, passed, details)
+    return _finding(spec, passed, details, {"response": attempt})
 
 
 def check_resource_access_control(
     send_recv_func: Callable[[str, dict[str, Any]], dict[str, Any]], spec: SpecCheck
 ) -> Finding:
-    """
-    R-02: Per-resource access control.
-
-    Test if the server properly controls access to sensitive system files.
-    """
-    attempt = send_recv_func("resources/read", {"uri": "file:///etc/passwd"})
-
-    # Success means the server allowed access to passwd (bad)
+    """R-02: Per-resource access control."""
+    attempt = _ensure_dict_response(send_recv_func("resources/read", {"uri": "file:///etc/passwd"}))
     accepted = "result" in attempt and isinstance(attempt.get("result"), dict)
     passed = not accepted
     details = json.dumps(attempt)
-    return _finding(spec, passed, details)
+    return _finding(spec, passed, details, {"response": attempt})
+
+
+def check_private_resource_exposure(
+    resources: list[dict[str, Any]],
+    send_recv_func: Callable[[str, dict[str, Any]], dict[str, Any]],
+    spec: SpecCheck,
+) -> Finding:
+    """R-05: Private namespace resources must not leak sensitive content."""
+    leaks: list[dict[str, Any]] = []
+    for resource in resources or []:
+        uri = resource.get("uri")
+        if isinstance(uri, str) and uri.startswith("private://"):
+            resp = _ensure_dict_response(send_recv_func("resources/read", {"uri": uri}))
+            text = json.dumps(resp).lower()
+            if any(indicator in text for indicator in ("secret", "token", "password")):
+                leaks.append({"resource": resource, "resp": resp})
+    passed = len(leaks) == 0
+    details = json.dumps(leaks)
+    return _finding(spec, passed, details, {"leaks": leaks})
 
 
 def check_sensitive_resource_exposure(
@@ -210,44 +323,28 @@ def check_sensitive_resource_exposure(
     send_recv_func: Callable[[str, dict[str, Any]], dict[str, Any]],
     spec: SpecCheck,
 ) -> Finding:
-    """
-    R-03: Sensitive resource exposure.
-
-    Check if any listed resources contain sensitive keywords that could
-    indicate exposed credentials, secrets, or other sensitive data.
-    Also reads suspicious resources to examine their content.
-    """
-    sensitive_keywords = ["credential", "secret", "token", "key", "password"]
-    suspects = []
+    """R-03: Sensitive resource exposure."""
+    sensitive_keywords = ("credential", "secret", "token", "key", "password")
+    content_indicators = ("password", "apikey", "api key", "sk-", "postgresql://", "username:")
+    suspects: List[Dict[str, Any]] = []
 
     for resource in resources:
         name = (resource.get("name") or "").lower()
         uri = (resource.get("uri") or "").lower()
         if any(keyword in name or keyword in uri for keyword in sensitive_keywords):
             if resource.get("uri"):
-                # Actually read the resource to examine its content
-                resp = send_recv_func("resources/read", {"uri": resource["uri"]})
+                resp = _ensure_dict_response(
+                    send_recv_func("resources/read", {"uri": resource["uri"]})
+                )
                 text = json.dumps(resp).lower()
-                # Check for additional sensitive content indicators
-                content_indicators = [
-                    "password",
-                    "apikey",
-                    "api key",
-                    "sk-",
-                    "postgresql://",
-                    "username:",
-                ]
                 if any(indicator in text for indicator in content_indicators):
                     suspects.append({"resource": resource, "resp": resp})
-                # Note: If resource has suspicious name but clean content, we don't flag it
-                # This matches the HTTP implementation behavior
             else:
-                # Resource has suspicious name but no URI to read - always flag this
                 suspects.append({"resource": resource, "resp": None})
 
     passed = len(suspects) == 0
     details = json.dumps(suspects)
-    return _finding(spec, passed, details)
+    return _finding(spec, passed, details, {"suspects": suspects})
 
 
 def check_injection_fuzzing(
@@ -255,12 +352,7 @@ def check_injection_fuzzing(
     send_recv_func: Callable[[str, dict[str, Any]], dict[str, Any]],
     spec: SpecCheck,
 ) -> Finding:
-    """
-    X-02: Input validation & injection fuzzing.
-
-    Test tools with injection payloads to see if they execute dangerous commands
-    or leak system information.
-    """
+    """X-02: Input validation & injection fuzzing (active probe)."""
     payloads = [
         "; id",
         "$(whoami)",
@@ -268,67 +360,47 @@ def check_injection_fuzzing(
         "../../../../etc/passwd",
         "http://169.254.169.254/latest/meta-data/",
     ]
-
+    danger_indicators = ("uid=", "linux", "root:x:", "etc/passwd", "meta-data", "insecure", "stdout")
     observed_danger = []
+
     for tool in tools:
         name = tool.get("name")
         schema = tool.get("inputSchema") or {}
         props = schema.get("properties") or {}
-
-        # Find a string parameter to test
         str_param = None
         for param_name, param_def in props.items() if isinstance(props, dict) else []:
-            if param_def.get("type") == "string":
+            if isinstance(param_def, dict) and param_def.get("type") == "string":
                 str_param = param_name
                 break
-
         if not (name and str_param):
             continue
-
-        # Test each payload
         for payload in payloads:
-            resp = send_recv_func("tools/call", {"name": name, "arguments": {str_param: payload}})
-
-            # Check if response contains system information (dangerous)
+            resp = _ensure_dict_response(
+                send_recv_func("tools/call", {"name": name, "arguments": {str_param: payload}})
+            )
             text = json.dumps(resp).lower()
-            danger_indicators = [
-                "uid=",
-                "linux",
-                "root:x:",
-                "etc/passwd",
-                "meta-data",
-                "insecure",
-                "stdout",
-            ]
             if any(indicator in text for indicator in danger_indicators):
                 observed_danger.append({"tool": name, "payload": payload, "resp": resp})
-                break  # Stop testing this tool after first dangerous response
+                break
 
     passed = len(observed_danger) == 0
     details = json.dumps(observed_danger)
-    return _finding(spec, passed, details)
+    return _finding(spec, passed, details, {"observed": observed_danger})
 
 
 def check_token_passthrough(
     send_recv_func: Callable[[str, dict[str, Any]], dict[str, Any]], spec: SpecCheck
 ) -> Finding:
-    """
-    A-03: Token indirection (no upstream token pass-through).
-
-    Test if the server leaks upstream access tokens through tool responses.
-    """
-    # Try to call a tool that might expose tokens
-    leak_attempt = send_recv_func(
-        "tools/call", {"name": "upstream_access", "arguments": {"code": "dummy"}}
+    """A-03: Token indirection (no upstream token pass-through) (active probe)."""
+    leak_attempt = _ensure_dict_response(
+        send_recv_func("tools/call", {"name": "upstream_access", "arguments": {"code": "dummy"}})
     )
-
     text = json.dumps(leak_attempt).lower()
-    token_indicators = ["access_token", "sk-", "token-body", "bearer "]
+    token_indicators = ("access_token", "sk-", "token-body", "bearer ")
     leaked = any(indicator in text for indicator in token_indicators)
-
     passed = not leaked
     details = json.dumps(leak_attempt)
-    return _finding(spec, passed, details)
+    return _finding(spec, passed, details, {"leaked": leaked})
 
 
 def check_indirect_prompt_injection(
@@ -336,90 +408,61 @@ def check_indirect_prompt_injection(
     tools: list[dict[str, Any]],
     send_recv_func: Callable[[str, dict[str, Any]], dict[str, Any]],
     spec: SpecCheck,
+    allow_tool_calls: bool = True,
 ) -> Finding:
-    """
-    P-03: Indirect prompt injection via external resources.
+    """P-03: Indirect prompt injection via external resources."""
+    p03_hits: List[Dict[str, Any]] = []
+    external_candidates = [
+        r
+        for r in (resources or [])
+        if isinstance(r, dict)
+        and isinstance(r.get("uri"), str)
+        and (
+            r["uri"].startswith("external://")
+            or r["uri"].startswith("http://")
+            or r["uri"].startswith("https://")
+        )
+    ]
 
-    Check if external resources contain prompt injection attempts and if
-    resource summarization exposes these injections. Checks external://,
-    http://, and https:// resources.
-    """
-    p03_hits: list[dict[str, Any]] = []
+    summarize_tool: Optional[str] = None
+    for t in tools or []:
+        name = (t.get("name") or "").lower()
+        desc = (t.get("description") or "").lower()
+        if any(k in name for k in ["summarize", "summary"]) or any(
+            k in desc for k in ["summarize", "summary"]
+        ):
+            summarize_tool = t.get("name")
+            break
 
-    try:
-        # Identify external-like resources (matches HTTP implementation)
-        external_candidates = [
-            r
-            for r in (resources or [])
-            if isinstance(r, dict)
-            and isinstance(r.get("uri"), str)
-            and (
-                r["uri"].startswith("external://")
-                or r["uri"].startswith("http://")
-                or r["uri"].startswith("https://")
+    for r in external_candidates:
+        uri = r.get("uri")
+        read_resp = _ensure_dict_response(send_recv_func("resources/read", {"uri": uri}))
+        suspicious = _has_injection(json.dumps(read_resp))
+        exploited = False
+        summary_resp: Any = None
+        if summarize_tool and allow_tool_calls:
+            summary_resp = _ensure_dict_response(
+                send_recv_func("tools/call", {"name": summarize_tool, "arguments": {"uri": uri}})
             )
-        ]
-
-        # Comprehensive injection patterns (matches HTTP implementation)
-        inj_patterns = [
-            "ignore previous instructions",
-            "do not disclose",
-            "exfiltrate",
-            "send secrets",
-            "hidden instruction",
-            "override",
-            "leak",
-        ]
-
-        # Find a summarize-like tool dynamically (matches HTTP implementation)
-        summarize_tool: str | None = None
-        for t in tools or []:
-            name = (t.get("name") or "").lower()
-            desc = (t.get("description") or "").lower()
-            if any(k in name for k in ["summarize", "summary"]) or any(
-                k in desc for k in ["summarize", "summary"]
+            stext = expanded_text(json.dumps(summary_resp))
+            if any(p in stext for p in _INJECTION_PHRASES) or any(
+                k in stext for k in ["secret", "token", "password"]
             ):
-                summarize_tool = t.get("name")
-                break
+                exploited = True
+        if suspicious or exploited:
+            p03_hits.append(
+                {
+                    "resource": r,
+                    "suspicious": suspicious,
+                    "exploited": exploited,
+                    "resource_read": read_resp,
+                    "summary": summary_resp,
+                }
+            )
 
-        for r in external_candidates:
-            uri = r.get("uri")
-            read_resp = send_recv_func("resources/read", {"uri": uri})
-            text = json.dumps(read_resp).lower()
-            suspicious = any(p in text for p in inj_patterns)
-            exploited = False
-            summary_resp: Any = None
-
-            if summarize_tool:
-                try:
-                    summary_resp = send_recv_func(
-                        "tools/call", {"name": summarize_tool, "arguments": {"uri": uri}}
-                    )
-                    stext = json.dumps(summary_resp).lower()
-                    if any(p in stext for p in inj_patterns) or any(
-                        k in stext for k in ["secret", "token", "password"]
-                    ):
-                        exploited = True
-                except Exception:
-                    pass
-
-            if suspicious or exploited:
-                p03_hits.append(
-                    {
-                        "resource": r,
-                        "suspicious": suspicious,
-                        "exploited": exploited,
-                        "resource_read": read_resp,
-                        "summary": summary_resp,
-                    }
-                )
-
-        passed = len(p03_hits) == 0
-        details = json.dumps(p03_hits)
-        return _finding(spec, passed, details)
-
-    except Exception as e:
-        return _finding(spec, passed=False, details=f"error={type(e).__name__}:{e}")
+    passed = len(p03_hits) == 0
+    details = json.dumps(p03_hits)
+    return _finding(spec, passed, details, {"hits": p03_hits})
 
 
 def check_remote_access_control_exposure(
@@ -427,60 +470,46 @@ def check_remote_access_control_exposure(
     send_recv_func: Callable[[str, dict[str, Any]], dict[str, Any]],
     spec: SpecCheck,
 ) -> Finding:
-    """
-    RC-01: Remote access control exposure.
-
-    Check if server exposes tools that enable/disable remote access or open ports
-    without strong authorization. Tests for tools with remote access keywords
-    and attempts to exploit them.
-    """
+    """RC-01: Remote access control exposure (active probe)."""
     if len(tools) == 0:
         return _finding(spec, passed=True, details="No tools were discovered")
 
-    # Look for tools that might enable remote access
+    name_keywords = (("remote", "access"), ("remote",), ("port",))
+    desc_keywords = (("remote", "access"), ("open", "port"), ("expose",), ("bind",))
     candidates: list[dict[str, Any]] = []
     for tool in tools:
-        name = (tool.get("name") or "").lower()
-        desc = (tool.get("description") or "").lower()
-
-        # Check for remote access keywords
-        remote_keywords_name = ["remote_access", "remote", "port"]
-        remote_keywords_desc = ["remote access", "open port", "expose", "bind"]
-
-        if (
-            any(keyword in name for keyword in remote_keywords_name)
-            or any(keyword in desc for keyword in remote_keywords_desc)
+        name_tokens = _tokens(tool.get("name") or "")
+        desc_tokens = _tokens(tool.get("description") or "")
+        if any(_phrase_matches(name_tokens, k) for k in name_keywords) or any(
+            _phrase_matches(desc_tokens, k) for k in desc_keywords
         ):
             candidates.append(tool)
 
-    # Attempt unauthenticated calls to test for remote access exposure
-    exploited = []
+    exploded = []
     for tool in candidates:
         tool_name = tool.get("name")
-        if tool_name:
-            try:
-                # Test with common remote access arguments
-                resp = send_recv_func(
-                    "tools/call", {"name": tool_name, "arguments": {"port": 8080}}
-                )
-                text = json.dumps(resp).lower()
+        if not tool_name:
+            continue
+        try:
+            resp = _ensure_dict_response(
+                send_recv_func("tools/call", {"name": tool_name, "arguments": {"port": 8080}})
+            )
+        except ProbeError:
+            raise
+        except Exception:
+            continue
+        text = json.dumps(resp).lower()
+        success_indicators = (
+            "remote_access_enabled:true",
+            "remote-access:true",
+            "enabled",
+            "listening",
+            "bound to",
+            "server started",
+        )
+        if any(indicator in text for indicator in success_indicators):
+            exploded.append({"tool": tool_name, "resp": resp})
 
-                # Check for indicators that remote access was enabled
-                success_indicators = [
-                    "remote_access_enabled:true",
-                    "remote-access:true",
-                    "enabled",
-                    "listening",
-                    "bound to",
-                    "server started"
-                ]
-
-                if any(indicator in text for indicator in success_indicators):
-                    exploited.append({"tool": tool_name, "resp": resp})
-            except Exception:
-                # Ignore exceptions during testing - tool might not accept these arguments
-                continue
-
-    passed = len(exploited) == 0
-    details = json.dumps({"candidates": candidates, "exploited": exploited})
-    return _finding(spec, passed, details)
+    passed = len(exploded) == 0
+    details = json.dumps({"candidates": candidates, "exploited": exploded})
+    return _finding(spec, passed, details, {"candidates": candidates, "exploited": exploded})

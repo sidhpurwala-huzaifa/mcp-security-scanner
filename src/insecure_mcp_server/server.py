@@ -1,14 +1,17 @@
 from __future__ import annotations
 
-import asyncio
-import json
-import os
 import subprocess
 from typing import Any, Dict
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
-import uvicorn
+try:
+    import uvicorn
+    from fastapi import FastAPI, Request
+    from fastapi.responses import JSONResponse
+except ImportError as exc:  # pragma: no cover - optional extra
+    raise SystemExit(
+        "insecure-mcp-server requires optional dependencies. "
+        "Install with: pip install 'mcp-security-scanner[server]'"
+    ) from exc
 
 
 INSECURE_TOOLS = [
@@ -307,6 +310,7 @@ async def _rpc_endpoint(request: Request) -> JSONResponse:
 
 
 app.post("/")(_rpc_endpoint)
+app.post("/mcp")(_rpc_endpoint)
 app.post("/rpc")(_rpc_endpoint)
 app.post("/rpc/message")(_rpc_endpoint)
 app.post("/rpc/list")(_rpc_endpoint)

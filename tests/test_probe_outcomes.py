@@ -5,10 +5,9 @@ import pytest
 from click.testing import CliRunner
 
 from src.mcp_scanner import cli, http_checks
-from src.mcp_scanner.spec import load_spec
 from src.mcp_scanner.models import Report
-from tests.test_issue18_acceptance import init, ok, install
-
+from src.mcp_scanner.spec import load_spec
+from tests.test_issue18_acceptance import init, install, ok
 
 CHECKS = ['R-01', 'R-02', 'A-03', 'RC-01', 'X-02', 'P-01', 'P-03', 'R-03', 'R-04', 'R-05']
 
@@ -41,7 +40,7 @@ def test_active_checks_never_treat_failures_as_evidence(monkeypatch, check, fail
         return httpx.Response(200, json={'jsonrpc': '2.0', 'id': p['id'], 'error': {'code': -32603, 'message': 'uid=0 password root:x:'}})
     install(monkeypatch, handler_for(active))
     spec = load_spec()
-    result = http_checks.run_full_http_checks('https://test/mcp', {check: spec[check]}, transport='http')
+    result = http_checks.run_full_http_checks('https://test/mcp', {check: spec[check]}, transport='http', probe_level='active')
     assert len(result) == 1 and result[0].status == 'error'
     assert Report.new('test', result).exit_code == 2
 
@@ -51,7 +50,7 @@ def test_active_checks_never_treat_failures_as_evidence(monkeypatch, check, fail
 def test_expected_access_denials_still_pass(monkeypatch, check, status):
     install(monkeypatch, handler_for(lambda p: httpx.Response(status, text='denied')))
     spec = load_spec()
-    result = http_checks.run_full_http_checks('https://test/mcp', {check: spec[check]}, transport='http')
+    result = http_checks.run_full_http_checks('https://test/mcp', {check: spec[check]}, transport='http', probe_level='active')
     assert len(result) == 1 and result[0].status == 'pass'
 
 
@@ -163,7 +162,7 @@ def test_review_short_session_ids_preserve_health_and_rpc_contract(monkeypatch, 
     assert health['base_url'] == 'https://test/mcp'
     assert health['status'] == 'ok'
     assert health['initialize']['result']['capabilities'] == {}
-    assert health['enumeration_status'] == {'tools': 'ok', 'resources': 'ok', 'prompts': 'ok'}
+    assert health['enumeration_status'] == {'tools': 'ok', 'resources': 'ok', 'prompts': 'ok', 'resourceTemplates': 'unsupported'}
     result = http_checks.rpc_call('https://test/mcp', 'ping', {}, transport='http')
     assert result['jsonrpc'] == '2.0'
     assert result['result'] == {'status': 'available', 'capabilities': {}, 'echo': '[redacted]'}

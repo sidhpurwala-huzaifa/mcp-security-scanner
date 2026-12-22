@@ -22,7 +22,7 @@ def check_distribution(dist_dir: Path) -> None:
 
     wheel = wheels[0].resolve()
     sdist = sdists[0].resolve()
-    resource = "mcp_scanner/scanner_specs.schema"
+    resource = "mcp_scanner/scanner_specs.json"
     with zipfile.ZipFile(wheel) as archive:
         wheel_schema = archive.read(resource)
     with tarfile.open(sdist, "r:gz") as archive:
@@ -57,7 +57,7 @@ from mcp_scanner.spec import load_spec
 
 package_path = Path(mcp_scanner.__file__).resolve()
 assert package_path.is_relative_to(Path(sys.prefix).resolve()), package_path
-assert files('mcp_scanner').joinpath('scanner_specs.schema').is_file()
+assert files('mcp_scanner').joinpath('scanner_specs.json').is_file()
 checks = load_spec()
 assert 'BASE-01' in checks and 'X-01' in checks, checks.keys()
 assert all(key == check.id for key, check in checks.items())

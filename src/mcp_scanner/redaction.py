@@ -21,3 +21,18 @@ def redact_secrets(text, secrets):
     # replacement. Preserve existing markers across successive output boundaries.
     pattern = r"\[redacted\]|" + "|".join(sorted(patterns, key=lambda p: (-patterns[p], p)))
     return re.sub(pattern, lambda match: "[redacted]", text)
+
+
+_QUERY_SECRET = re.compile(
+    r"(?i)([?&](?:sessionId|session_id|access_token|token|api_key|apikey|key|secret|password)=)[^&#\s]+"
+)
+_URL_CREDENTIALS = re.compile(r"(?i)(://)([^/@\s]+)@")
+
+
+def redact_url(url, secrets=()):
+    """Redact credentials in a URL before it is stored in report metadata."""
+    if not isinstance(url, str):
+        return url
+    text = redact_secrets(url, secrets)
+    text = _QUERY_SECRET.sub(r"\1[redacted]", text)
+    return _URL_CREDENTIALS.sub(r"\1[redacted]@", text)

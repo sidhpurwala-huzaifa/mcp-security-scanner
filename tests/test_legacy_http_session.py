@@ -1,8 +1,8 @@
 """Legacy compatibility requires one live GET and real MCP initialization."""
-from collections import deque
 import json
 import queue
 import threading
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
@@ -250,8 +250,9 @@ def test_legacy_redirect_is_not_followed():
 @pytest.mark.parametrize('ending', ['\n', '\r', '\r\n'])
 @pytest.mark.parametrize('split', [False, True])
 def test_shared_sse_parser_line_endings_and_split_unicode(ending, split):
-    from src.mcp_scanner.streamable_http import SSEReader
     import time
+
+    from src.mcp_scanner.streamable_http import SSEReader
     body = ('\ufeff: comment'+ending+'event: message'+ending+'data: café'+ending+ending).encode()
     class Stream(httpx.SyncByteStream):
         def __iter__(self):

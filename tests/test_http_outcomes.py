@@ -34,7 +34,11 @@ def endpoint(monkeypatch):
             requests.append(request)
             # The CLI reachability preflight is not an MCP enumeration.
             if request.method == "GET":
-                return httpx.Response(200, json={"token_endpoint": "token", "authorization_endpoint": "auth"})
+                return httpx.Response(200, json={
+                    "token_endpoint": "https://example.test/token",
+                    "authorization_endpoint": "https://example.test/auth",
+                    "code_challenge_methods_supported": ["S256"],
+                })
             if json.loads(request.content).get("method") == "notifications/initialized":
                 return httpx.Response(202)
             return handler(json.loads(request.content))
@@ -191,7 +195,7 @@ def test_partial_health_distinguishes_unavailable_from_empty(endpoint):
     assert result["status"] == "error"
     assert result["tools"] is None
     assert result["prompts"] == result["resources"] == []
-    assert result["enumeration_status"] == {"tools": "error", "prompts": "ok", "resources": "ok"}
+    assert result["enumeration_status"] == {"tools": "error", "prompts": "ok", "resources": "ok", "resourceTemplates": "unsupported"}
     assert "HTTP 503" in result["errors"]["tools/list"]
 
 

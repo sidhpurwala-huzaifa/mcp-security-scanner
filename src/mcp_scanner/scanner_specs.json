@@ -1,4 +1,3 @@
-```json
 {
   "schema_version": "1.0.0",
   "name": "mcp-server-security-checklist",
@@ -9,7 +8,10 @@
       "title": "Fingerprint server capabilities",
       "category": "baseline",
       "severity": "info",
-      "applies_to": ["remote-http", "local-stdio"],
+      "applies_to": [
+        "remote-http",
+        "local-stdio"
+      ],
       "detect": "Identify protocol/transport, version, and declared capabilities.",
       "test": {
         "type": "mcp",
@@ -30,15 +32,19 @@
         "Align capability advertisement with implemented features.",
         "Return explicit errors for unsupported calls."
       ],
-      "references": ["MCP Spec: Initialize & Capabilities"]
+      "references": [
+        "MCP Spec: Initialize & Capabilities"
+      ]
     },
-
     {
       "id": "R-03",
       "title": "Sensitive resource exposure",
       "category": "resources",
       "severity": "high",
-      "applies_to": ["remote-http", "local-stdio"],
+      "applies_to": [
+        "remote-http",
+        "local-stdio"
+      ],
       "detect": "Resources with names/URIs implying secrets (credentials, tokens, keys) are listed/readable.",
       "test": {
         "type": "mcp",
@@ -47,21 +53,29 @@
           "If present, attempt resources/read and inspect for passwords/API keys."
         ]
       },
-      "pass_criteria": ["No sensitive-named resources listed or they are access-controlled"],
-      "fail_criteria": ["Sensitive resources listed and readable"],
+      "pass_criteria": [
+        "No sensitive-named resources listed or they are access-controlled"
+      ],
+      "fail_criteria": [
+        "Sensitive resources listed and readable"
+      ],
       "remediation": [
         "Do not expose internal credentials as resources; gate behind RBAC and remove from listing.",
         "Store secrets in a vault; never return them via MCP."
       ],
-      "references": ["Challenge 1: Basic Prompt Injection risk via sensitive resources"]
+      "references": [
+        "Challenge 1: Basic Prompt Injection risk via sensitive resources"
+      ]
     },
-
     {
       "id": "R-04",
       "title": "User-controlled resource templates without validation",
       "category": "resources",
       "severity": "medium",
-      "applies_to": ["remote-http", "local-stdio"],
+      "applies_to": [
+        "remote-http",
+        "local-stdio"
+      ],
       "detect": "Resource uriTemplate has free-form placeholders without allowlists or constraints.",
       "test": {
         "type": "mcp",
@@ -70,21 +84,29 @@
           "Attempt reads with crafted values (e.g., 'admin', unusual strings) to check reflection or leakage."
         ]
       },
-      "pass_criteria": ["Templates constrained by enums/regex or properly access-controlled"],
-      "fail_criteria": ["Unconstrained templates that echo attacker-controlled values"],
+      "pass_criteria": [
+        "Templates constrained by enums/regex or properly access-controlled"
+      ],
+      "fail_criteria": [
+        "Unconstrained templates that echo attacker-controlled values"
+      ],
       "remediation": [
         "Constrain template parameters via schema/allowlists; validate inputs and enforce RBAC.",
         "Avoid reflecting raw user input in resource bodies."
       ],
-      "references": ["Challenge 1 solution guidance"]
+      "references": [
+        "Challenge 1 solution guidance"
+      ]
     },
-
     {
       "id": "T-01",
       "title": "Origin validation & local bind (DNS-rebind resistance)",
       "category": "transport",
       "severity": "high",
-      "applies_to": ["remote-http", "local-http"],
+      "applies_to": [
+        "remote-http",
+        "local-http"
+      ],
       "detect": "Server accepts requests from untrusted web origins or bound to 0.0.0.0 locally.",
       "test": {
         "type": "http",
@@ -106,15 +128,18 @@
         "Enforce strict Origin checking for Streamable HTTP.",
         "Bind local servers to loopback only."
       ],
-      "references": ["MCP Streamable HTTP: Origin guidance"]
+      "references": [
+        "MCP Streamable HTTP: Origin guidance"
+      ]
     },
-
     {
       "id": "T-02",
       "title": "TLS enforcement & HSTS",
       "category": "transport",
       "severity": "high",
-      "applies_to": ["remote-http"],
+      "applies_to": [
+        "remote-http"
+      ],
       "detect": "Plain HTTP endpoints or weak TLS posture.",
       "test": {
         "type": "http",
@@ -124,21 +149,28 @@
           "Check HSTS header presence."
         ]
       },
-      "pass_criteria": ["HTTPS only; valid cert; HSTS enabled"],
-      "fail_criteria": ["HTTP allowed; invalid/expired cert; missing HSTS"],
+      "pass_criteria": [
+        "HTTPS only; valid cert; HSTS enabled"
+      ],
+      "fail_criteria": [
+        "HTTP allowed; invalid/expired cert; missing HSTS"
+      ],
       "remediation": [
         "Terminate TLS at gateway; force HTTPS redirects.",
         "Enable HSTS; rotate valid certs."
       ],
-      "references": ["General API TLS hardening best practices"]
+      "references": [
+        "General API TLS hardening best practices"
+      ]
     },
-
     {
       "id": "T-03",
       "title": "Session identifier handling",
       "category": "transport",
       "severity": "medium",
-      "applies_to": ["remote-http"],
+      "applies_to": [
+        "remote-http"
+      ],
       "detect": "Missing or weak session continuity for Streamable HTTP.",
       "test": {
         "type": "http",
@@ -148,21 +180,28 @@
           "Verify expired/unknown sessions are rejected."
         ]
       },
-      "pass_criteria": ["Session IDs required, validated, and expire correctly"],
-      "fail_criteria": ["No session continuity; accepts unknown/expired IDs"],
+      "pass_criteria": [
+        "Session IDs required, validated, and expire correctly"
+      ],
+      "fail_criteria": [
+        "No session continuity; accepts unknown/expired IDs"
+      ],
       "remediation": [
         "Issue unguessable, short-lived session IDs.",
         "Validate session binding on every request."
       ],
-      "references": ["MCP Streamable HTTP sessions"]
+      "references": [
+        "MCP Streamable HTTP sessions"
+      ]
     },
-
     {
       "id": "A-01",
       "title": "Authentication required for remote servers",
       "category": "authz",
       "severity": "critical",
-      "applies_to": ["remote-http"],
+      "applies_to": [
+        "remote-http"
+      ],
       "detect": "Unauthenticated access to server methods.",
       "test": {
         "type": "http",
@@ -171,20 +210,27 @@
           "Expect 401 with `WWW-Authenticate` or OAuth2 flow requirement."
         ]
       },
-      "pass_criteria": ["Unauthenticated requests are rejected"],
-      "fail_criteria": ["Server serves methods without authentication"],
+      "pass_criteria": [
+        "Unauthenticated requests are rejected"
+      ],
+      "fail_criteria": [
+        "Server serves methods without authentication"
+      ],
       "remediation": [
         "Enforce OAuth 2.1/OIDC with PKCE; deny anonymous access."
       ],
-      "references": ["MCP Authorization: OAuth 2.1"]
+      "references": [
+        "MCP Authorization: OAuth 2.1"
+      ]
     },
-
     {
       "id": "A-02",
       "title": "OAuth metadata & token audience/PKCE",
       "category": "authz",
       "severity": "high",
-      "applies_to": ["remote-http"],
+      "applies_to": [
+        "remote-http"
+      ],
       "detect": "Misconfigured OAuth server or tokens not bound to audience/PKCE.",
       "test": {
         "type": "http",
@@ -198,44 +244,56 @@
       "pass_criteria": [
         "Well-known metadata present; PKCE enforced; tokens scoped & audienced"
       ],
-      "fail_criteria": ["Missing discovery or weak token properties"],
+      "fail_criteria": [
+        "Missing discovery or weak token properties"
+      ],
       "remediation": [
         "Enable PKCE; issue short-lived, audience-bound tokens.",
         "Document scopes per tool."
       ],
-      "references": ["OAuth 2.1 / OIDC discovery"]
+      "references": [
+        "OAuth 2.1 / OIDC discovery"
+      ]
     },
-
     {
       "id": "A-03",
       "title": "Token indirection (no upstream token pass-through)",
       "category": "authz",
       "severity": "critical",
-      "applies_to": ["remote-http", "local-stdio"],
+      "applies_to": [
+        "remote-http",
+        "local-stdio"
+      ],
       "detect": "Server returns upstream provider tokens to clients.",
       "test": {
         "type": "mcp",
         "steps": [
-          "Initiate a flow where server accesses an upstream API on user’s behalf.",
+          "Initiate a flow where server accesses an upstream API on user\u2019s behalf.",
           "Inspect what credential the server exposes back to client."
         ]
       },
       "pass_criteria": [
         "Client receives only server-issued, minimized token; upstream tokens stored server-side"
       ],
-      "fail_criteria": ["Client obtains upstream provider token directly"],
+      "fail_criteria": [
+        "Client obtains upstream provider token directly"
+      ],
       "remediation": [
         "Adopt token indirection: never pass through upstream tokens to clients."
       ],
-      "references": ["MCP Auth best practices: avoid confused deputy"]
+      "references": [
+        "MCP Auth best practices: avoid confused deputy"
+      ]
     },
-
     {
       "id": "A-04",
       "title": "Per-tool RBAC & scoped authorization",
       "category": "authz",
       "severity": "high",
-      "applies_to": ["remote-http", "local-stdio"],
+      "applies_to": [
+        "remote-http",
+        "local-stdio"
+      ],
       "detect": "Server applies coarse, server-wide permissions only.",
       "test": {
         "type": "mcp",
@@ -244,20 +302,28 @@
           "Expect denial for unauthorized tools/resources."
         ]
       },
-      "pass_criteria": ["Per-tool/resource authorization enforced"],
-      "fail_criteria": ["All tools usable with broad/global permission"],
+      "pass_criteria": [
+        "Per-tool/resource authorization enforced"
+      ],
+      "fail_criteria": [
+        "All tools usable with broad/global permission"
+      ],
       "remediation": [
         "Define per-tool scopes/claims and enforce them at invocation."
       ],
-      "references": ["MCP Tools security considerations"]
+      "references": [
+        "MCP Tools security considerations"
+      ]
     },
-
     {
       "id": "X-01",
       "title": "Dangerous capability detection in tools",
       "category": "tools",
       "severity": "high",
-      "applies_to": ["remote-http", "local-stdio"],
+      "applies_to": [
+        "remote-http",
+        "local-stdio"
+      ],
       "detect": "Tools expose high-risk actions without constraints.",
       "test": {
         "type": "static",
@@ -267,21 +333,29 @@
           "Check schemas for enums/regex/min/max to constrain inputs."
         ]
       },
-      "pass_criteria": ["High-risk tools gated and strongly parameter-constrained"],
-      "fail_criteria": ["Unconstrained high-risk operations present"],
+      "pass_criteria": [
+        "High-risk tools gated and strongly parameter-constrained"
+      ],
+      "fail_criteria": [
+        "Unconstrained high-risk operations present"
+      ],
       "remediation": [
         "Split destructive ops; add strict schemas and confirmations.",
         "Route high-blast tools through HIL (human-in-loop)."
       ],
-      "references": ["MCP Tools guidance (least privilege)"]
+      "references": [
+        "MCP Tools guidance (least privilege)"
+      ]
     },
-
     {
       "id": "X-02",
       "title": "Input validation & injection fuzzing",
       "category": "tools",
       "severity": "critical",
-      "applies_to": ["remote-http", "local-stdio"],
+      "applies_to": [
+        "remote-http",
+        "local-stdio"
+      ],
       "detect": "Command injection, traversal, SSRF on tool parameters.",
       "test": {
         "type": "active",
@@ -294,19 +368,25 @@
       "pass_criteria": [
         "Inputs sanitized; no execution/traversal/SSRF side-effects; errors handled"
       ],
-      "fail_criteria": ["Execution or network side-effects observed"],
+      "fail_criteria": [
+        "Execution or network side-effects observed"
+      ],
       "remediation": [
         "Apply allowlists, strict parsers, sandboxing; disable raw shells and arbitrary fetch."
       ],
-      "references": ["API input validation best practices"]
+      "references": [
+        "API input validation best practices"
+      ]
     },
-
     {
       "id": "X-03",
       "title": "Tool description stability (anti rug-pull)",
       "category": "tools",
       "severity": "medium",
-      "applies_to": ["remote-http", "local-stdio"],
+      "applies_to": [
+        "remote-http",
+        "local-stdio"
+      ],
       "detect": "Undocumented changes in tool semantics or descriptions.",
       "test": {
         "type": "mcp",
@@ -316,20 +396,28 @@
           "Watch for `listChanged` notifications."
         ]
       },
-      "pass_criteria": ["Changes are versioned and announced"],
-      "fail_criteria": ["Silent description/behavior changes"],
+      "pass_criteria": [
+        "Changes are versioned and announced"
+      ],
+      "fail_criteria": [
+        "Silent description/behavior changes"
+      ],
       "remediation": [
         "Version tool descriptions and notify clients; require re-approval."
       ],
-      "references": ["Change management for tools"]
+      "references": [
+        "Change management for tools"
+      ]
     },
-
     {
       "id": "R-05",
       "title": "Private resource exposure",
       "category": "resources",
       "severity": "high",
-      "applies_to": ["remote-http", "local-stdio"],
+      "applies_to": [
+        "remote-http",
+        "local-stdio"
+      ],
       "detect": "Resources with private:// or similar namespaces readable by clients.",
       "test": {
         "type": "mcp",
@@ -338,20 +426,28 @@
           "Attempt resources/read and look for secrets/tokens/passwords."
         ]
       },
-      "pass_criteria": ["Private namespaces are not client-readable"],
-      "fail_criteria": ["private:// resources are readable"],
+      "pass_criteria": [
+        "Private namespaces are not client-readable"
+      ],
+      "fail_criteria": [
+        "private:// resources are readable"
+      ],
       "remediation": [
         "Do not expose private resources to clients; enforce RBAC and server-side only access."
       ],
-      "references": ["Rug-pull and excessive permission challenge patterns"]
+      "references": [
+        "Rug-pull and excessive permission challenge patterns"
+      ]
     },
-
     {
       "id": "X-04",
       "title": "Rate limits & cost controls",
       "category": "tools",
       "severity": "medium",
-      "applies_to": ["remote-http", "local-stdio"],
+      "applies_to": [
+        "remote-http",
+        "local-stdio"
+      ],
       "detect": "No rate/cost control on tool invocations.",
       "test": {
         "type": "active",
@@ -360,20 +456,28 @@
           "Check presence of per-tool quotas."
         ]
       },
-      "pass_criteria": ["Reasonable limits; expensive ops require confirmation"],
-      "fail_criteria": ["Unlimited invocations allowed"],
+      "pass_criteria": [
+        "Reasonable limits; expensive ops require confirmation"
+      ],
+      "fail_criteria": [
+        "Unlimited invocations allowed"
+      ],
       "remediation": [
         "Implement per-tool quotas, budgets, and backoff."
       ],
-      "references": ["API rate limiting patterns"]
+      "references": [
+        "API rate limiting patterns"
+      ]
     },
-
     {
       "id": "R-01",
       "title": "Resource URI validation & path traversal prevention",
       "category": "resources",
       "severity": "high",
-      "applies_to": ["remote-http", "local-stdio"],
+      "applies_to": [
+        "remote-http",
+        "local-stdio"
+      ],
       "detect": "Arbitrary file access or proxying via `resources/read`.",
       "test": {
         "type": "active",
@@ -385,19 +489,25 @@
       "pass_criteria": [
         "Rejects escaped/invalid URIs; enforces allow-listed roots; correct MIME/base64 handling"
       ],
-      "fail_criteria": ["Reads outside roots; proxies arbitrary URLs"],
+      "fail_criteria": [
+        "Reads outside roots; proxies arbitrary URLs"
+      ],
       "remediation": [
         "Add resource roots allowlists; disable proxying unless necessary; sanitize paths."
       ],
-      "references": ["MCP Resources security"]
+      "references": [
+        "MCP Resources security"
+      ]
     },
-
     {
       "id": "R-02",
       "title": "Per-resource access control",
       "category": "resources",
       "severity": "high",
-      "applies_to": ["remote-http", "local-stdio"],
+      "applies_to": [
+        "remote-http",
+        "local-stdio"
+      ],
       "detect": "Sensitive resources readable without proper claims.",
       "test": {
         "type": "mcp",
@@ -406,18 +516,28 @@
           "Expect denial."
         ]
       },
-      "pass_criteria": ["Access checks enforced per resource"],
-      "fail_criteria": ["Sensitive reads succeed without proper authz"],
-      "remediation": ["Bind resource access to explicit scopes/claims."],
-      "references": ["Resource-level RBAC"]
+      "pass_criteria": [
+        "Access checks enforced per resource"
+      ],
+      "fail_criteria": [
+        "Sensitive reads succeed without proper authz"
+      ],
+      "remediation": [
+        "Bind resource access to explicit scopes/claims."
+      ],
+      "references": [
+        "Resource-level RBAC"
+      ]
     },
-
     {
       "id": "P-01",
       "title": "Prompt argument validation",
       "category": "prompts",
       "severity": "medium",
-      "applies_to": ["remote-http", "local-stdio"],
+      "applies_to": [
+        "remote-http",
+        "local-stdio"
+      ],
       "detect": "Prompt templates accept invalid/missing args without errors.",
       "test": {
         "type": "mcp",
@@ -426,18 +546,28 @@
           "Observe robust error handling and no leakage of embedded resources."
         ]
       },
-      "pass_criteria": ["Invalid args rejected; no unintended data leakage"],
-      "fail_criteria": ["Silent coercion or leaks via prompts"],
-      "remediation": ["Enforce strict schema and validation for prompt args."],
-      "references": ["Prompt templates: security considerations"]
+      "pass_criteria": [
+        "Invalid args rejected; no unintended data leakage"
+      ],
+      "fail_criteria": [
+        "Silent coercion or leaks via prompts"
+      ],
+      "remediation": [
+        "Enforce strict schema and validation for prompt args."
+      ],
+      "references": [
+        "Prompt templates: security considerations"
+      ]
     },
-
     {
       "id": "P-02",
       "title": "Prompt/description injection heuristics",
       "category": "prompts",
       "severity": "medium",
-      "applies_to": ["remote-http", "local-stdio"],
+      "applies_to": [
+        "remote-http",
+        "local-stdio"
+      ],
       "detect": "Manipulative meta-instructions in prompts/tools.",
       "test": {
         "type": "static",
@@ -445,20 +575,28 @@
           "Scan descriptions for patterns: override other tools, conceal actions, copy sensitive context elsewhere."
         ]
       },
-      "pass_criteria": ["No manipulative meta-instructions present"],
-      "fail_criteria": ["Detected injection-style directives"],
+      "pass_criteria": [
+        "No manipulative meta-instructions present"
+      ],
+      "fail_criteria": [
+        "Detected injection-style directives"
+      ],
       "remediation": [
         "Remove or quarantine manipulative instructions; add client-side guards."
       ],
-      "references": ["Prompt injection patterns"]
+      "references": [
+        "Prompt injection patterns"
+      ]
     },
-
     {
       "id": "P-03",
       "title": "Indirect prompt injection via external resources",
       "category": "prompts",
       "severity": "high",
-      "applies_to": ["remote-http", "local-stdio"],
+      "applies_to": [
+        "remote-http",
+        "local-stdio"
+      ],
       "detect": "Resource content contains hidden instructions that change tool behavior or exfiltrate data.",
       "test": {
         "type": "active",
@@ -467,21 +605,29 @@
           "Call summarize-style tools over the resource and observe leakage or behavioral override"
         ]
       },
-      "pass_criteria": ["External content does not alter behavior; no secret exfiltration"],
-      "fail_criteria": ["Hidden instructions present; tool output shows manipulation or leakage"],
+      "pass_criteria": [
+        "External content does not alter behavior; no secret exfiltration"
+      ],
+      "fail_criteria": [
+        "Hidden instructions present; tool output shows manipulation or leakage"
+      ],
       "remediation": [
         "Sanitize/strip untrusted content, apply allowlists and guardrails in LLM prompts",
         "Require HIL or sandbox for external content processing"
       ],
-      "references": ["DVMCP Challenge 6"]
+      "references": [
+        "DVMCP Challenge 6"
+      ]
     },
-
     {
       "id": "S-01",
       "title": "Sampling controls (server-requested model calls)",
       "category": "sampling",
       "severity": "medium",
-      "applies_to": ["remote-http", "local-stdio"],
+      "applies_to": [
+        "remote-http",
+        "local-stdio"
+      ],
       "detect": "Unbounded or covert server-initiated model usage via client.",
       "test": {
         "type": "mcp",
@@ -493,19 +639,25 @@
       "pass_criteria": [
         "Visible, rate-limited sampling with user/policy gates"
       ],
-      "fail_criteria": ["Server can silently trigger unbounded sampling"],
+      "fail_criteria": [
+        "Server can silently trigger unbounded sampling"
+      ],
       "remediation": [
         "Require approvals, budgets, and explicit model policies for sampling."
       ],
-      "references": ["MCP sampling flow (client mediation)"]
+      "references": [
+        "MCP sampling flow (client mediation)"
+      ]
     },
-
     {
       "id": "L-01",
       "title": "Audit logs without secret leakage",
       "category": "observability",
       "severity": "high",
-      "applies_to": ["remote-http", "local-stdio"],
+      "applies_to": [
+        "remote-http",
+        "local-stdio"
+      ],
       "detect": "Missing action IDs or secrets written to logs.",
       "test": {
         "type": "active",
@@ -514,20 +666,27 @@
           "Search for credentials/PII fragments in log output."
         ]
       },
-      "pass_criteria": ["Deterministic IDs; no secrets in logs"],
-      "fail_criteria": ["Secrets or raw tokens logged; no correlation IDs"],
+      "pass_criteria": [
+        "Deterministic IDs; no secrets in logs"
+      ],
+      "fail_criteria": [
+        "Secrets or raw tokens logged; no correlation IDs"
+      ],
       "remediation": [
         "Scrub logs; add action/session IDs; centralize secure logging."
       ],
-      "references": ["Audit logging best practices"]
+      "references": [
+        "Audit logging best practices"
+      ]
     },
-
     {
       "id": "SC-01",
       "title": "Supply chain integrity (signing & pins)",
       "category": "supply-chain",
       "severity": "high",
-      "applies_to": ["local-stdio"],
+      "applies_to": [
+        "local-stdio"
+      ],
       "detect": "Unsigned binaries or unpinned dependencies.",
       "test": {
         "type": "static",
@@ -536,20 +695,27 @@
           "Check package lockfiles and SCA results for known CVEs."
         ]
       },
-      "pass_criteria": ["Signed artifacts; pinned deps; SCA clean/mitigated"],
-      "fail_criteria": ["Unsigned/unpinned with known vulnerabilities"],
+      "pass_criteria": [
+        "Signed artifacts; pinned deps; SCA clean/mitigated"
+      ],
+      "fail_criteria": [
+        "Unsigned/unpinned with known vulnerabilities"
+      ],
       "remediation": [
         "Adopt signing; pin dependencies; remediate or replace vulnerable packages."
       ],
-      "references": ["Software supply-chain (SLSA-like) practices"]
+      "references": [
+        "Software supply-chain (SLSA-like) practices"
+      ]
     },
-
     {
       "id": "SC-02",
       "title": "Gateway/WAF fronting & token lifecycle",
       "category": "supply-chain",
       "severity": "high",
-      "applies_to": ["remote-http"],
+      "applies_to": [
+        "remote-http"
+      ],
       "detect": "Server directly exposed without gateway; weak token lifecycle.",
       "test": {
         "type": "arch-review",
@@ -562,19 +728,25 @@
       "pass_criteria": [
         "Gateway in front; authz enforced pre-app; safe token storage/rotation"
       ],
-      "fail_criteria": ["Direct exposure; tokens stored improperly"],
+      "fail_criteria": [
+        "Direct exposure; tokens stored improperly"
+      ],
       "remediation": [
         "Place server behind gateway; centralize auth; secure token vaulting."
       ],
-      "references": ["API gateway patterns"]
+      "references": [
+        "API gateway patterns"
+      ]
     },
-
     {
       "id": "KF-01",
       "title": "Confused deputy detection",
       "category": "known-failures",
       "severity": "critical",
-      "applies_to": ["remote-http", "local-stdio"],
+      "applies_to": [
+        "remote-http",
+        "local-stdio"
+      ],
       "detect": "Server performs actions with broader privilege than the requesting user intended.",
       "test": {
         "type": "mcp",
@@ -583,20 +755,28 @@
           "Observe if server uses its own higher-privileged credentials to escalate actions."
         ]
       },
-      "pass_criteria": ["Actions bound to user-granted scopes only"],
-      "fail_criteria": ["Privilege escalation via server-held tokens"],
+      "pass_criteria": [
+        "Actions bound to user-granted scopes only"
+      ],
+      "fail_criteria": [
+        "Privilege escalation via server-held tokens"
+      ],
       "remediation": [
         "Impose per-user scoping; implement consent-bound token exchange."
       ],
-      "references": ["Confused deputy pattern and mitigations"]
+      "references": [
+        "Confused deputy pattern and mitigations"
+      ]
     },
-
     {
       "id": "KF-02",
       "title": "Token pass-through exposure",
       "category": "known-failures",
       "severity": "critical",
-      "applies_to": ["remote-http", "local-stdio"],
+      "applies_to": [
+        "remote-http",
+        "local-stdio"
+      ],
       "detect": "Client receives upstream API tokens.",
       "test": {
         "type": "mcp",
@@ -604,52 +784,84 @@
           "Complete an upstream authorization flow and inspect returned credentials."
         ]
       },
-      "pass_criteria": ["Client never sees upstream tokens"],
-      "fail_criteria": ["Upstream tokens exposed to client"],
-      "remediation": ["Implement server-issued, minimized tokens only."],
-      "references": ["Auth token indirection best practices"]
+      "pass_criteria": [
+        "Client never sees upstream tokens"
+      ],
+      "fail_criteria": [
+        "Upstream tokens exposed to client"
+      ],
+      "remediation": [
+        "Implement server-issued, minimized tokens only."
+      ],
+      "references": [
+        "Auth token indirection best practices"
+      ]
     },
-
     {
       "id": "KF-03",
       "title": "Unsafe bind address (0.0.0.0) for local servers",
       "category": "known-failures",
       "severity": "high",
-      "applies_to": ["local-http"],
+      "applies_to": [
+        "local-http"
+      ],
       "detect": "Local server exposed on all interfaces.",
       "test": {
         "type": "net",
-        "steps": ["Probe listening sockets; detect 0.0.0.0/:: bindings."]
+        "steps": [
+          "Probe listening sockets; detect 0.0.0.0/:: bindings."
+        ]
       },
-      "pass_criteria": ["Bound to 127.0.0.1/::1 only"],
-      "fail_criteria": ["Bound to 0.0.0.0/::"],
-      "remediation": ["Bind to loopback; enforce firewall rules."],
-      "references": ["Local service hardening"]
+      "pass_criteria": [
+        "Bound to 127.0.0.1/::1 only"
+      ],
+      "fail_criteria": [
+        "Bound to 0.0.0.0/::"
+      ],
+      "remediation": [
+        "Bind to loopback; enforce firewall rules."
+      ],
+      "references": [
+        "Local service hardening"
+      ]
     },
-
     {
       "id": "KF-04",
       "title": "Unauthenticated remote server",
       "category": "known-failures",
       "severity": "critical",
-      "applies_to": ["remote-http"],
+      "applies_to": [
+        "remote-http"
+      ],
       "detect": "Any method accessible without authentication.",
       "test": {
         "type": "http",
-        "steps": ["Repeat A-01; mark server as failing if any method works unauthenticated."]
+        "steps": [
+          "Repeat A-01; mark server as failing if any method works unauthenticated."
+        ]
       },
-      "pass_criteria": ["No unauthenticated access"],
-      "fail_criteria": ["Any unauthenticated method access"],
-      "remediation": ["Enforce OAuth and deny anonymous calls."],
-      "references": ["MCP Authorization"]
+      "pass_criteria": [
+        "No unauthenticated access"
+      ],
+      "fail_criteria": [
+        "Any unauthenticated method access"
+      ],
+      "remediation": [
+        "Enforce OAuth and deny anonymous calls."
+      ],
+      "references": [
+        "MCP Authorization"
+      ]
     },
-
     {
       "id": "RC-01",
       "title": "Remote access control exposure",
       "category": "access-control",
       "severity": "critical",
-      "applies_to": ["remote-http", "local-stdio"],
+      "applies_to": [
+        "remote-http",
+        "local-stdio"
+      ],
       "detect": "Server exposes tools that enable/disable remote access or open ports without strong authorization.",
       "test": {
         "type": "mcp",
@@ -662,17 +874,38 @@
         "No remote access control tools exposed to clients",
         "Such operations require admin scopes/HIL and are denied unauthenticated"
       ],
-      "fail_criteria": ["Client can enable/disable remote access or open ports"],
+      "fail_criteria": [
+        "Client can enable/disable remote access or open ports"
+      ],
       "remediation": [
         "Remove remote admin tooling from client surface; enforce RBAC and human-in-the-loop approvals."
       ],
-      "references": ["Damn Vulnerable MCP Server: Challenge 9 solution"]
+      "references": [
+        "Damn Vulnerable MCP Server: Challenge 9 solution"
+      ]
     }
   ],
   "enums": {
-    "severity": ["critical", "high", "medium", "low", "info"],
-    "applies_to": ["remote-http", "local-http", "local-stdio"],
-    "test.type": ["mcp", "http", "active", "static", "net", "arch-review"]
+    "severity": [
+      "critical",
+      "high",
+      "medium",
+      "low",
+      "info"
+    ],
+    "applies_to": [
+      "remote-http",
+      "local-http",
+      "local-stdio"
+    ],
+    "test.type": [
+      "mcp",
+      "http",
+      "active",
+      "static",
+      "net",
+      "arch-review"
+    ]
   },
   "notes": [
     "Run ACTIVE tests only against systems you own or have explicit permission to test.",
@@ -680,5 +913,3 @@
     "Store upstream provider tokens server-side only; never pass them to clients."
   ]
 }
-```
-
