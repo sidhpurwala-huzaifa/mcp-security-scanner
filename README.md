@@ -382,6 +382,21 @@ CI runs the test matrix on Python 3.10–3.13, plus Ruff, Mypy, Bandit, and
 `pip-audit`. See `SECURITY.md` and `CONTRIBUTING.md` for reporting and
 contribution guidance.
 
+## Check coverage
+
+The default spec declares 29 checks. The HTTP/stdio scan paths implement these 20:
+
+`BASE-01`, `A-01`, `A-02`, `A-03`, `T-01`, `T-02`, `T-03`, `KF-03`, `X-01`,
+`X-02`, `X-03`, `P-01`, `P-02`, `P-03`, `R-01`, `R-02`, `R-03`, `R-04`,
+`R-05`, `RC-01`.
+
+Declared but not yet implemented (reported as `skipped`, never as passes):
+
+`A-04`, `X-04`, `S-01`, `L-01`, `SC-01`, `SC-02`, `KF-01`, `KF-02`, `KF-04`.
+
+Run `mcp-scan list-checks` (optionally `--format json`) to see the live coverage
+for the spec currently loaded.
+
 ## Testing
 
 ### Running Tests

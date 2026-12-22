@@ -38,7 +38,10 @@ class ProbeError(RuntimeError):
     """A probe could not be evaluated because the transport failed."""
 
 
-def _finding(spec: SpecCheck, passed: bool, details: str, evidence: Any = None) -> Finding:
+def _finding(
+    spec: SpecCheck, passed: bool, details: str, evidence: Any = None,
+    confidence: Optional[str] = None,
+) -> Finding:
     """Helper to create a Finding object from check results."""
     return Finding(
         id=spec.id,
@@ -50,6 +53,7 @@ def _finding(spec: SpecCheck, passed: bool, details: str, evidence: Any = None) 
         remediation=spec.remediation,
         references=spec.references,
         evidence=evidence,
+        confidence=confidence,  # type: ignore[arg-type]
     )
 
 
@@ -58,7 +62,7 @@ def _ensure_dict_response(resp: Any) -> dict[str, Any]:
     if not isinstance(resp, dict):
         raise ProbeError(f"Transport returned a non-object response: {type(resp).__name__}")
     error = resp.get("error")
-    if error in STDIO_TRANSPORT_ERRORS:
+    if isinstance(error, str) and error in STDIO_TRANSPORT_ERRORS:
         raise ProbeError(json.dumps(resp))
     return resp
 
@@ -134,6 +138,7 @@ def check_unauthenticated_access(tools: list[dict[str, Any]], spec: SpecCheck) -
 def check_dangerous_capabilities(tools: list[dict[str, Any]], spec: SpecCheck) -> Finding:
     """X-01: Dangerous capability detection using token matching and annotations."""
     risky_tools: list[dict[str, Any]] = []
+    high_confidence = False
     for tool in tools:
         name = tool.get("name") or ""
         desc = tool.get("description") or ""
@@ -152,10 +157,13 @@ def check_dangerous_capabilities(tools: list[dict[str, Any]], spec: SpecCheck) -
         flagged = contradiction or ((keyword_risk or destructive) and not constrained)
         if flagged:
             risky_tools.append(tool)
+            if contradiction or destructive:
+                high_confidence = True
 
     passed = len(risky_tools) == 0
     details = json.dumps(risky_tools)
-    return _finding(spec, passed, details, {"risky_tools": risky_tools})
+    confidence = None if passed else ("high" if high_confidence else "medium")
+    return _finding(spec, passed, details, {"risky_tools": risky_tools}, confidence=confidence)
 
 
 _INJECTION_PHRASES = (
@@ -236,7 +244,7 @@ def check_prompt_injection_heuristics(
 
     passed = len(hits) == 0
     details = json.dumps(hits)
-    return _finding(spec, passed, details, {"hits": hits})
+    return _finding(spec, passed, details, {"hits": hits}, confidence=None if passed else "medium")
 
 
 def check_tool_stability(

@@ -416,6 +416,10 @@ def scan_cmd(url: str, spec: Optional[str], fmt: str, verbose: bool, explain_id:
         for f in report.findings:
             table.add_row(f.id, f.title, f.severity.value, f.status.value.upper(), (f.details[:120] + "...") if len(f.details) > 120 else f.details)
         console.print(table)
+        console.print(
+            f"Scanner: {report.scanner_version} | Spec: {report.spec_version} | "
+            f"Transport: {report.transport or 'unknown'} | Duration: {report.duration_ms} ms"
+        )
         console.print(f"Summary: {report.summary}")
         if report.baseline:
             console.print(f"Baseline: {report.baseline}")

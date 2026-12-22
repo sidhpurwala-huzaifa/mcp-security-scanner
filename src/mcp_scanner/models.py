@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, computed_field, model_validator
 
@@ -34,9 +34,10 @@ class Finding(BaseModel):
     details: str = ""
     remediation: List[str] = Field(default_factory=list)
     references: List[str] = Field(default_factory=list)
-    # Optional structured evidence for machine consumers; `details` remains the
-    # backwards-compatible human-readable representation.
+    # Optional structured evidence/confidence for machine consumers; `details`
+    # remains the backwards-compatible human-readable representation.
     evidence: Optional[Any] = None
+    confidence: Optional[Literal["low", "medium", "high"]] = None
 
     @model_validator(mode="before")
     @classmethod

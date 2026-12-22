@@ -47,7 +47,8 @@
           "details": {"type": "string"},
           "remediation": {"type": "array", "items": {"type": "string"}},
           "references": {"type": "array", "items": {"type": "string"}},
-          "evidence": {}
+          "evidence": {},
+          "confidence": {"type": ["string", "null"], "enum": ["low", "medium", "high", null]}
         },
         "additionalProperties": true
       }
