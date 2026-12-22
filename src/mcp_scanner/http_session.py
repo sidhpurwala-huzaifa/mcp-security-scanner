@@ -1,10 +1,10 @@
 """Explicit transport selection and the legacy HTTP+SSE session lifecycle."""
 import time
-from urllib.parse import urljoin, urlsplit, parse_qs
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import httpx
 
-from .streamable_http import SSEReader, SessionError, StreamableHttpSession
+from .streamable_http import SessionError, SSEReader, StreamableHttpSession
 
 
 def same_origin_endpoint(base, endpoint):

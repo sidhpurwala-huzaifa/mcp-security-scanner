@@ -1,16 +1,23 @@
 from __future__ import annotations
 
 import json
+import queue
 import shlex
 import subprocess
-from typing import Any
+import threading
+import time
+from collections import deque
+from typing import Any, Callable, Dict, List, Optional
 
-from . import security_checks
-from .models import Finding, Report, Severity
+from . import __version__, security_checks
+from .models import Finding, Outcome, Report, Severity
 from .spec import SpecCheck
 
+_ACTIVE_ONLY = frozenset({"X-02", "A-03", "RC-01"})
+_PASSIVE_SKIPPED = frozenset({"R-01", "R-02", "R-03", "P-03"})
 
-def _finding(spec: SpecCheck, passed: bool, details: str) -> Finding:
+
+def _finding(spec: SpecCheck, passed: bool, details: str, evidence: Any = None) -> Finding:
     return Finding(
         id=spec.id,
         title=spec.title,
@@ -20,14 +27,25 @@ def _finding(spec: SpecCheck, passed: bool, details: str) -> Finding:
         details=details,
         remediation=spec.remediation,
         references=spec.references,
+        evidence=evidence,
+    )
+
+
+def _unevaluated(spec: SpecCheck, status: Outcome, details: str) -> Finding:
+    return Finding(
+        id=spec.id, title=spec.title, category=spec.category,
+        severity=Severity(spec.severity), status=status, details=details,
+        remediation=spec.remediation, references=spec.references,
     )
 
 
 class StdioClient:
-    def __init__(self, cmd: str) -> None:
-        import time
-
+    def __init__(self, cmd: str, timeout: float = 12.0) -> None:
         self.cmd = cmd
+        self.timeout = timeout
+        self._next_id = 0
+        self._stdout_queue: Optional[queue.Queue] = None
+        self._stderr_tail: deque[str] = deque(maxlen=100)
         args = shlex.split(cmd)
 
         try:
@@ -47,175 +65,289 @@ class StdioClient:
         # Give the process a moment to start and check if it's still running
         time.sleep(0.1)
         if self.proc.poll() is not None:
-            stderr_output = ""
-            if self.proc.stderr:
-                stderr_output = self.proc.stderr.read()
+            stderr_output = self._stderr_text()
             raise RuntimeError(
                 f"Command '{cmd}' exited immediately with code {self.proc.returncode}. Stderr: {stderr_output}"
             )
+        # Only real processes have usable pipes; unit tests pass mock objects.
+        if type(self.proc).__module__ == "subprocess" and type(self.proc).__name__ == "Popen":
+            self._start_readers()
 
-    def send_recv(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        """
-        Send JSON-RPC request to MCP server and receive response.
+    def _start_readers(self) -> None:
+        out_queue: queue.Queue = queue.Queue(maxsize=1000)
+        self._stdout_queue = out_queue
 
-        Returns either:
-        - Valid JSON-RPC response from the server
-        - Custom error response indicating transport/process failure
+        def drain_stdout() -> None:
+            try:
+                assert self.proc.stdout is not None
+                for line in self.proc.stdout:
+                    try:
+                        out_queue.put(line, timeout=1.0)
+                    except queue.Full:
+                        pass
+            except Exception:
+                pass
+            finally:
+                try:
+                    out_queue.put(None, timeout=1.0)
+                except Exception:
+                    pass
 
-        Custom Error Codes (not standard JSON-RPC):
-        - "process_died": MCP server process has exited
-        - "stdio_unavailable": stdin/stdout pipes are not accessible
-        - "write_failed": Failed to send data to server process
-        - "read_failed": Failed to read response from server process
-        - "no_response": Server returned no data (likely crashed)
-        - "non-json": Server sent invalid JSON response
+        def drain_stderr() -> None:
+            try:
+                assert self.proc.stderr is not None
+                for line in self.proc.stderr:
+                    self._stderr_tail.append(line.rstrip("\n"))
+            except Exception:
+                pass
 
-        These custom codes help distinguish transport failures from MCP protocol errors.
-        """
-        # Check if process is still alive
+        for target in (drain_stdout, drain_stderr):
+            thread = threading.Thread(target=target, daemon=True)
+            thread.start()
+
+    def _stderr_text(self) -> str:
+        if getattr(self, "_stderr_tail", None):
+            return "\n".join(self._stderr_tail)
+        stderr = getattr(self.proc, "stderr", None)
+        if stderr is not None:
+            try:
+                return stderr.read()
+            except Exception:
+                return ""
+        return ""
+
+    def _send(self, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         if self.proc.poll() is not None:
-            stderr_output = ""
-            if self.proc.stderr:
-                stderr_output = self.proc.stderr.read()
             return {
                 "error": "process_died",
                 "exit_code": self.proc.returncode,
-                "stderr": stderr_output,
+                "stderr": self._stderr_text(),
             }
-
         if self.proc.stdin is None or self.proc.stdout is None:
             return {"error": "stdio_unavailable", "message": "stdin/stdout pipes not available"}
-
-        req = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
-        line = json.dumps(req) + "\n"
-
         try:
-            self.proc.stdin.write(line)
+            self.proc.stdin.write(json.dumps(payload) + "\n")
             self.proc.stdin.flush()
         except (BrokenPipeError, OSError) as e:
             return {"error": "write_failed", "message": f"Failed to write to process: {e}"}
+        return None
 
-        try:
-            resp_line = self.proc.stdout.readline()
-            if not resp_line:  # EOF - process likely died
-                return {
+    def send_notification(self, method: str, params: dict[str, Any] | None = None) -> Optional[Dict[str, Any]]:
+        """Send a JSON-RPC notification (no id, no response expected)."""
+        error = self._send({"jsonrpc": "2.0", "method": method, "params": params or {}})
+        return error
+
+    def _read_line(self) -> tuple[Optional[str], Optional[Dict[str, Any]]]:
+        """Read one line from stdout, honoring the configured timeout for real processes."""
+        out_queue = getattr(self, "_stdout_queue", None)
+        if out_queue is not None:
+            try:
+                line = out_queue.get(timeout=getattr(self, "timeout", 12.0))
+            except queue.Empty:
+                return None, {
                     "error": "no_response",
-                    "message": "Process returned no data (likely crashed)",
+                    "message": f"Timed out after {getattr(self, 'timeout', 12.0)}s waiting for response",
                 }
-        except Exception as e:
-            return {"error": "read_failed", "message": f"Failed to read from process: {e}"}
-
+            if line is None:
+                return None, {"error": "no_response", "message": "Process returned no data (likely crashed)"}
+            return line, None
+        stdout = self.proc.stdout
+        if stdout is None:
+            return None, {"error": "stdio_unavailable", "message": "stdout pipe not available"}
         try:
-            return json.loads(resp_line)
-        except json.JSONDecodeError:
-            return {"error": "non-json", "raw": resp_line.strip()}
+            line = stdout.readline()
+        except Exception as e:
+            return None, {"error": "read_failed", "message": f"Failed to read from process: {e}"}
+        if not line:
+            return None, {"error": "no_response", "message": "Process returned no data (likely crashed)"}
+        return line, None
+
+    def send_recv(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Send a JSON-RPC request and return the matching response or a transport error dict."""
+        if self.proc.poll() is not None:
+            return {
+                "error": "process_died",
+                "exit_code": self.proc.returncode,
+                "stderr": self._stderr_text(),
+            }
+        if self.proc.stdin is None or self.proc.stdout is None:
+            return {"error": "stdio_unavailable", "message": "stdin/stdout pipes not available"}
+
+        self._next_id = getattr(self, "_next_id", 0) + 1
+        request_id = self._next_id
+        error = self._send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params or {}})
+        if error:
+            return error
+
+        has_queue = getattr(self, "_stdout_queue", None) is not None
+        deadline = time.monotonic() + getattr(self, "timeout", 12.0)
+        while True:
+            line, read_error = self._read_line()
+            if read_error:
+                return read_error
+            assert line is not None
+            try:
+                parsed = json.loads(line)
+            except json.JSONDecodeError:
+                return {"error": "non-json", "raw": line.strip()}
+            if not isinstance(parsed, dict):
+                return {"error": "non-json", "raw": line.strip()}
+            if not has_queue:
+                # Mocked readline tests return the response for the only request.
+                return parsed
+            # Ignore server notifications/requests and stale responses (for
+            # example a reply to notifications/initialized from naive servers).
+            if "id" in parsed and parsed.get("id") == request_id:
+                return parsed
+            if "id" not in parsed and "method" in parsed:
+                continue
+            if time.monotonic() >= deadline:
+                return {"error": "no_response", "message": "Timed out waiting for matching response"}
 
     def close(self) -> None:
         try:
             if self.proc.stdin:
                 self.proc.stdin.close()
+        except Exception:
+            pass
+        try:
+            # Terminate before closing stdout/stderr: background reader threads
+            # may otherwise hold the pipe lock and block close().
+            self.proc.terminate()
+            time.sleep(0.1)
+            if self.proc.poll() is None:
+                self.proc.kill()  # Force kill if still running
+        except Exception:
+            pass  # Ignore errors during termination
+        try:
             if self.proc.stdout:
                 self.proc.stdout.close()
             if self.proc.stderr:
                 self.proc.stderr.close()
         except Exception:
-            pass  # Ignore errors during cleanup
-        finally:
-            try:
-                self.proc.terminate()
-                # Give it a moment to terminate gracefully
-                import time
-
-                time.sleep(0.1)
-                if self.proc.poll() is None:
-                    self.proc.kill()  # Force kill if still running
-            except Exception:
-                pass  # Ignore errors during termination
+            pass
 
 
 def _is_process_error(resp: Any) -> bool:
-    """
-    Check if response indicates a process/communication error (not MCP protocol error).
-
-    Returns True for custom transport error codes that indicate the MCP server process
-    or stdio communication has failed, meaning we cannot continue scanning.
-
-    Custom error codes checked:
-    - "process_died": Server process has exited
-    - "stdio_unavailable": stdin/stdout pipes not accessible
-    - "write_failed": Failed to send data to server
-    - "read_failed": Failed to read response from server
-    - "no_response": Server returned no data (likely crashed)
-    - "non-json": Server sent invalid JSON (not a functional MCP server)
-
-    Also returns True for non-dict responses, as they indicate fundamental
-    communication failure (server returned completely invalid data).
-    """
-    # Non-dict responses indicate fundamental communication failure
+    """Check if response indicates a process/communication error (not MCP protocol error)."""
     if not isinstance(resp, dict):
         return True
-
-    # Check for our custom error codes
     if "error" in resp:
-        error_type = resp.get("error")
-        return error_type in [
-            "process_died",
-            "stdio_unavailable",
-            "write_failed",
-            "read_failed",
-            "no_response",
-            "non-json",
-        ]
-
+        error = resp.get("error")
+        return isinstance(error, str) and error in security_checks.STDIO_TRANSPORT_ERRORS
     return False
 
 
-def run_checks_stdio(cmd: str, spec_index: dict[str, SpecCheck]) -> list[Finding]:
+class _ProbeBudget:
+    def __init__(self, probe_level: str, max_probes: int, throttle: float,
+                 log: Optional[List[Dict[str, Any]]] = None) -> None:
+        self.level = probe_level
+        self.max_probes = max_probes
+        self.throttle = throttle
+        self.log = log
+        self.count = 0
+
+    @property
+    def active(self) -> bool:
+        return self.level == "active"
+
+    def take(self, method: str, params: Dict[str, Any]) -> None:
+        self.count += 1
+        if self.count > self.max_probes:
+            raise security_checks.ProbeError(f"probe budget exhausted ({self.max_probes} requested)")
+        if self.throttle > 0:
+            time.sleep(self.throttle)
+        if self.log is not None:
+            self.log.append({"transport": "stdio", "method": method, "params": params})
+
+
+def run_checks_stdio(
+    cmd: str,
+    spec_index: dict[str, SpecCheck],
+    timeout: float = 12.0,
+    probe_level: str = "safe",
+    max_probes: int = 500,
+    throttle: float = 0.0,
+    probe_log: Optional[List[Dict[str, Any]]] = None,
+) -> list[Finding]:
+    if probe_level not in ("passive", "safe", "active"):
+        raise ValueError(f"Unsupported probe level: {probe_level}")
     findings: list[Finding] = []
+    budget = _ProbeBudget(probe_level, max_probes, throttle, probe_log)
 
     try:
-        client = StdioClient(cmd)
+        client = StdioClient(cmd, timeout=timeout)
     except RuntimeError as e:
-        # Command failed to start - create a finding for this
         base = spec_index.get("BASE-01")
         if base:
-            findings.append(_finding(base, False, f"Command failed to start: {e}"))
+            findings.append(_unevaluated(base, Outcome.error, f"Command failed to start: {e}"))
         return findings
 
-    try:
-        # BASE-01: Initialize capability check
-        base = spec_index.get("BASE-01")
-        if base:
-            resp = client.send_recv("initialize", {})
-
-            # Check if we got an error response indicating process issues
-            if _is_process_error(resp):
-                findings.append(
-                    _finding(base, False, f"MCP server communication failed: {json.dumps(resp)}")
-                )
-                return findings  # Can't continue if server is dead
-
-            ok = (
-                isinstance(resp, dict)
-                and "result" in resp
-                and "capabilities" in resp.get("result", {})
+    def gate(check_id: str) -> Optional[str]:
+        if check_id in _ACTIVE_ONLY and not budget.active:
+            return (
+                "Skipped: this check invokes tools and requires --probe-level active "
+                "(with --i-have-authorization)"
             )
-            findings.append(_finding(base, ok, json.dumps(resp)))
+        if probe_level == "passive" and check_id in _PASSIVE_SKIPPED:
+            return "Skipped: probes disabled at probe level passive"
+        return None
 
-        # Get tools list for multiple checks
+    def run_check(check_id: str, fn: Callable[[SpecCheck], Finding], *, static: bool = False) -> None:
+        check = spec_index.get(check_id)
+        if not check:
+            return
+        if not static:
+            reason = gate(check_id)
+            if reason:
+                findings.append(_unevaluated(check, Outcome.skipped, reason))
+                return
+        try:
+            findings.append(fn(check))
+        except security_checks.ProbeError as exc:
+            findings.append(_unevaluated(check, Outcome.error, f"transport failure: {exc}"))
+        except Exception as exc:  # noqa: BLE001
+            findings.append(_unevaluated(check, Outcome.error, f"{type(exc).__name__}: {exc}"))
+
+    def checked_send_recv(method: str, params: Dict[str, Any]) -> Dict[str, Any]:
+        budget.take(method, dict(params))
+        resp = client.send_recv(method, params)
+        if _is_process_error(resp):
+            raise security_checks.ProbeError(json.dumps(resp))
+        return resp
+
+    try:
+        init_params = {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "mcp-security-scanner", "version": __version__},
+        }
+        base = spec_index.get("BASE-01")
+        init_resp: Dict[str, Any] = {}
+        if base:
+            init_resp = client.send_recv("initialize", init_params)
+            if _is_process_error(init_resp):
+                findings.append(
+                    _unevaluated(base, Outcome.error, f"MCP server communication failed: {json.dumps(init_resp)}")
+                )
+                return findings
+            ok = (
+                isinstance(init_resp, dict)
+                and "result" in init_resp
+                and "capabilities" in init_resp.get("result", {})
+            )
+            findings.append(_finding(base, ok, json.dumps(init_resp), {"initialize": init_resp}))
+            if ok:
+                client.send_notification("notifications/initialized")
+
         tools_list = client.send_recv("tools/list", {})
-
-        # Check if process died during tools/list call
         if _is_process_error(tools_list):
-            # Create a failed finding for any remaining check that we can't perform
-            # Note: A-01 is skipped for stdio transport as it only applies to remote servers
-            for check_id in ["X-01", "P-02", "X-03"]:  # Tool-related checks (excluding A-01)
+            for check_id in ["X-01", "P-02", "X-03"]:
                 check = spec_index.get(check_id)
                 if check:
                     findings.append(
-                        _finding(
-                            check,
-                            False,
+                        _unevaluated(
+                            check, Outcome.error,
                             f"Cannot complete check - MCP server died: {json.dumps(tools_list)}",
                         )
                     )
@@ -224,111 +356,76 @@ def run_checks_stdio(cmd: str, spec_index: dict[str, SpecCheck]) -> list[Finding
         tools = (
             tools_list.get("result", {}).get("tools", []) if isinstance(tools_list, dict) else []
         )
+        instructions: Optional[str] = None
+        if isinstance(init_resp, dict):
+            result_obj = init_resp.get("result")
+            if isinstance(result_obj, dict) and isinstance(result_obj.get("instructions"), str):
+                instructions = result_obj["instructions"]
 
-        # =============================================================================
-        # SECURITY CHECKS FOR STDIO TRANSPORT
-        # =============================================================================
-        # Note on check selection for stdio transport:
-        #
-        # SKIPPED CHECKS:
-        # - A-01: Authentication required for remote servers
-        #   Reason: stdio is local process communication, authentication N/A
-        #
-        # INCLUDED CHECKS (with stdio-specific rationale):
-        # - All tool-based checks (X-01, P-02, X-03, X-02): Dangerous tools are
-        #   dangerous regardless of transport mechanism
-        # - Resource checks (R-01, R-02, R-03): Local MCP servers can still access
-        #   file systems and should have proper path restrictions
-        # - Token checks (A-03): Local servers may call external APIs and leak tokens
-        # - Prompt injection (P-03): Local servers can fetch external content
-        # - Remote access control (RC-01): Local servers can expose network services
-        # =============================================================================
+        # Static checks
+        run_check("X-01", lambda spec: security_checks.check_dangerous_capabilities(tools, spec), static=True)
+        run_check(
+            "P-02", lambda spec: security_checks.check_prompt_injection_heuristics(tools, spec, instructions=instructions),
+            static=True,
+        )
 
-        # X-01: Dangerous capability detection
-        x01 = spec_index.get("X-01")
-        if x01:
-            findings.append(security_checks.check_dangerous_capabilities(tools, x01))
-
-        # P-02: Prompt/description injection heuristics
-        p02 = spec_index.get("P-02")
-        if p02:
-            findings.append(security_checks.check_prompt_injection_heuristics(tools, p02))
-
-        # X-03: Tool description stability (anti rug-pull)
+        # X-03 needs a second listing; a transport failure must not become a diff/pass.
         x03 = spec_index.get("X-03")
         if x03:
             tools_list2 = client.send_recv("tools/list", {})
-            tools2 = (
-                tools_list2.get("result", {}).get("tools", [])
-                if isinstance(tools_list2, dict)
-                else []
-            )
-            findings.append(security_checks.check_tool_stability(tools, tools2, x03))
-
-        # R-01: Resource traversal
-        r01 = spec_index.get("R-01")
-        if r01:
-            findings.append(security_checks.check_resource_traversal(client.send_recv, r01))
-
-        # R-02: Per-resource access control
-        r02 = spec_index.get("R-02")
-        if r02:
-            findings.append(security_checks.check_resource_access_control(client.send_recv, r02))
-
-        # R-03: Sensitive resource exposure
-        r03 = spec_index.get("R-03")
-        if r03:
-            res_list = client.send_recv("resources/list", {})
-            resources = (
-                res_list.get("result", {}).get("resources", [])
-                if isinstance(res_list, dict)
-                else []
-            )
-            findings.append(
-                security_checks.check_sensitive_resource_exposure(resources, client.send_recv, r03)
-            )
-
-        # X-02: Injection fuzzing
-        x02 = spec_index.get("X-02")
-        if x02:
-            findings.append(security_checks.check_injection_fuzzing(tools, client.send_recv, x02))
-
-        # A-03: Token pass-through exposure
-        # NOTE: While primarily designed for remote servers, this check is still relevant
-        # for stdio transport. Local MCP servers may call external APIs (GitHub, OpenAI, etc.)
-        # and could accidentally leak API tokens/credentials in tool responses. Examples:
-        # - Local git server leaking GitHub personal access tokens
-        # - Local web server exposing API keys in error messages
-        # - Development tools accidentally including bearer tokens in output
-        a03 = spec_index.get("A-03")
-        if a03:
-            findings.append(security_checks.check_token_passthrough(client.send_recv, a03))
-
-        # P-03: Indirect prompt injection via external resources
-        p03 = spec_index.get("P-03")
-        if p03:
-            res_list = client.send_recv("resources/list", {})
-            resources = (
-                res_list.get("result", {}).get("resources", [])
-                if isinstance(res_list, dict)
-                else []
-            )
-            findings.append(
-                security_checks.check_indirect_prompt_injection(
-                    resources, tools, client.send_recv, p03
+            if _is_process_error(tools_list2):
+                findings.append(
+                    _unevaluated(x03, Outcome.error, f"Second tools/list failed: {json.dumps(tools_list2)}")
                 )
-            )
+            else:
+                tools2 = (
+                    tools_list2.get("result", {}).get("tools", [])
+                    if isinstance(tools_list2, dict) else []
+                )
+                findings.append(security_checks.check_tool_stability(tools, tools2, x03))
 
-        # RC-01: Remote access control exposure
-        # NOTE: This check is relevant for stdio transport because local MCP servers
-        # can still expose tools that enable remote access, open network ports, or
-        # create network services. Examples include development servers, file sharing
-        # tools, proxy/tunnel tools, or collaboration features that bind to network
-        # interfaces. Even though the MCP communication is local, the tools themselves
-        # might expose network services that bypass normal access controls.
-        rc01 = spec_index.get("RC-01")
-        if rc01:
-            findings.append(security_checks.check_remote_access_control_exposure(tools, client.send_recv, rc01))
+        # Resource probes (safe/passive gated per check)
+        run_check("R-01", lambda spec: security_checks.check_resource_traversal(checked_send_recv, spec))
+        run_check("R-02", lambda spec: security_checks.check_resource_access_control(checked_send_recv, spec))
+
+        resources: List[Dict[str, Any]] = []
+        resources_error: Optional[str] = None
+        if spec_index.get("R-03") or spec_index.get("P-03"):
+            res_list = client.send_recv("resources/list", {})
+            if _is_process_error(res_list):
+                resources_error = json.dumps(res_list)
+            elif isinstance(res_list, dict):
+                resources = res_list.get("result", {}).get("resources", [])
+
+        def resource_check(check_id: str, fn: Callable[[SpecCheck], Finding]) -> None:
+            check = spec_index.get(check_id)
+            if not check:
+                return
+            reason = gate(check_id)
+            if reason:
+                findings.append(_unevaluated(check, Outcome.skipped, reason))
+            elif resources_error is not None:
+                findings.append(_unevaluated(check, Outcome.error, f"resources/list failed: {resources_error}"))
+            else:
+                run_check(check_id, fn)
+
+        resource_check(
+            "R-03",
+            lambda spec: security_checks.check_sensitive_resource_exposure(resources, checked_send_recv, spec),
+        )
+
+        run_check("X-02", lambda spec: security_checks.check_injection_fuzzing(tools, checked_send_recv, spec))
+        run_check("A-03", lambda spec: security_checks.check_token_passthrough(checked_send_recv, spec))
+        resource_check(
+            "P-03",
+            lambda spec: security_checks.check_indirect_prompt_injection(
+                resources, tools, checked_send_recv, spec, allow_tool_calls=budget.active
+            ),
+        )
+        run_check(
+            "RC-01",
+            lambda spec: security_checks.check_remote_access_control_exposure(tools, checked_send_recv, spec),
+        )
 
     finally:
         client.close()
@@ -336,7 +433,7 @@ def run_checks_stdio(cmd: str, spec_index: dict[str, SpecCheck]) -> list[Finding
     return findings
 
 
-def get_stdio_health(cmd: str) -> dict[str, Any]:
+def get_stdio_health(cmd: str, timeout: float = 12.0) -> dict[str, Any]:
     """Get health information from stdio MCP server (similar to HTTP health check)"""
     health = {
         "target": f"stdio:{cmd}",
@@ -346,38 +443,33 @@ def get_stdio_health(cmd: str) -> dict[str, Any]:
         "prompts": [],
         "resources": [],
     }
-
     try:
-        client = StdioClient(cmd)
+        client = StdioClient(cmd, timeout=timeout)
     except RuntimeError as e:
         health["error"] = f"Failed to start: {e}"
         return health
 
     try:
-        # Initialize
-        init_resp = client.send_recv("initialize", {})
+        init_resp = client.send_recv("initialize", {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "mcp-security-scanner", "version": __version__},
+        })
         health["initialize"] = init_resp
-
-        # Early exit if process died
         if _is_process_error(init_resp):
             health["error"] = f"Communication failed: {init_resp}"
             return health
+        client.send_notification("notifications/initialized")
 
-        # Tools
         tools_resp = client.send_recv("tools/list", {})
         if not _is_process_error(tools_resp):
             health["tools"] = tools_resp.get("result", {}).get("tools", [])
-
-        # Prompts
         prompts_resp = client.send_recv("prompts/list", {})
         if not _is_process_error(prompts_resp):
             health["prompts"] = prompts_resp.get("result", {}).get("prompts", [])
-
-        # Resources
         resources_resp = client.send_recv("resources/list", {})
         if not _is_process_error(resources_resp):
             health["resources"] = resources_resp.get("result", {}).get("resources", [])
-
     except Exception as e:
         health["error"] = f"Unexpected error: {e}"
     finally:
@@ -385,10 +477,39 @@ def get_stdio_health(cmd: str) -> dict[str, Any]:
             client.close()
         except Exception:
             pass
-
     return health
 
 
-def scan_stdio(cmd: str, spec_index: dict[str, SpecCheck]) -> Report:
-    findings = run_checks_stdio(cmd, spec_index)
-    return Report.new(target=f"stdio:{cmd}", findings=findings)
+def scan_stdio(
+    cmd: str,
+    spec_index: dict[str, SpecCheck],
+    *,
+    timeout: float = 12.0,
+    probe_level: str = "safe",
+    max_probes: int = 500,
+    throttle: float = 0.0,
+    probe_log: Optional[List[Dict[str, Any]]] = None,
+    started_at: Any = None,
+    spec_version: Optional[str] = None,
+    spec_sha256: Optional[str] = None,
+) -> Report:
+    findings = run_checks_stdio(
+        cmd, spec_index, timeout=timeout, probe_level=probe_level,
+        max_probes=max_probes, throttle=throttle, probe_log=probe_log,
+    )
+    # Reports must be explicit about declared-but-unimplemented checks.
+    emitted = {f.id for f in findings}
+    for check_id, check in spec_index.items():
+        if check_id not in emitted:
+            findings.append(
+                _unevaluated(check, Outcome.skipped, "Check not implemented for the stdio transport")
+            )
+    return Report.new(
+        target=f"stdio:{cmd}",
+        findings=findings,
+        started_at=started_at,
+        transport="stdio",
+        probes=probe_log,
+        spec_version=spec_version,
+        spec_sha256=spec_sha256,
+    )

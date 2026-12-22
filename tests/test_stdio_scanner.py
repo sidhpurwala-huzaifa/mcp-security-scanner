@@ -4,23 +4,16 @@ Unit tests for stdio_scanner module.
 Tests all the error handling behaviors and custom error codes we've implemented.
 """
 
-import pytest
 import json
-import subprocess
-import tempfile
 import os
-from unittest.mock import Mock, patch, MagicMock
-from typing import Dict, Any
+import tempfile
+from unittest.mock import Mock, patch
 
-from src.mcp_scanner.stdio_scanner import (
-    StdioClient,
-    _is_process_error,
-    run_checks_stdio,
-    get_stdio_health,
-    scan_stdio
-)
+import pytest
+
 from src.mcp_scanner.models import Report
 from src.mcp_scanner.spec import load_spec
+from src.mcp_scanner.stdio_scanner import StdioClient, _is_process_error, get_stdio_health, run_checks_stdio, scan_stdio
 
 
 class TestIsProcessError:

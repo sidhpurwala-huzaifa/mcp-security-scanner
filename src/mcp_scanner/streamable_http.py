@@ -74,7 +74,7 @@ class SSEReader:
 
 
 class StreamableHttpSession:
-    SUPPORTED = ("2025-06-18", "2025-03-26")
+    SUPPORTED: tuple[str, ...] = ("2025-06-18", "2025-03-26")
     MAX_BYTES = 8 * 1024 * 1024
 
     def __init__(self, client, url, timeout=12.0, trace=None):
@@ -85,7 +85,13 @@ class StreamableHttpSession:
         self.capabilities = {}
         self._next_id = 1000  # Keep intentional scanner probe IDs separate.
         client.headers["Accept"] = "application/json, text/event-stream"
-        client.headers.pop("Mcp-Session-Id", None)
+        # Preserve a caller-supplied session id (--session-id). Only clear a
+        # stale header when this session starts fresh.
+        preset_session = client.headers.get("Mcp-Session-Id")
+        if preset_session:
+            self.secrets.add(preset_session)
+        else:
+            client.headers.pop("Mcp-Session-Id", None)
         client.headers["MCP-Protocol-Version"] = self.SUPPORTED[0]
 
     def _record(self, **entry):

@@ -1,6 +1,6 @@
 # MCP Security Scanner
 
-This is a Python-based penetration testing tool for Model Context Protocol (MCP) servers. It supports HTTP, stdio, and experimental SSE transports, runs a suite of checks mapped to `scanner_specs.schema` (auth, transport, tools, prompts, resources), and includes a deliberately insecure MCP-like server for testing.
+This is a Python-based penetration testing tool for Model Context Protocol (MCP) servers. It supports HTTP, stdio, and experimental SSE transports, runs a suite of checks mapped to `scanner_specs.json` (auth, transport, tools, prompts, resources), and includes a deliberately insecure MCP-like server for testing.
 
 **Legacy HTTP+SSE transport is deprecated; compatibility support is experimental. Streamable HTTP continues to support SSE responses.**
 
@@ -16,6 +16,12 @@ python -m pip install --upgrade "git+https://github.com/sidhpurwala-huzaifa/mcp-
 python -c "from mcp_scanner.spec import load_spec; print(f'Loaded {len(load_spec())} checks')"
 ```
 
+The deliberately vulnerable test server requires the optional `server` extra:
+
+```bash
+python -m pip install --upgrade "mcp-security-scanner[server] @ git+https://github.com/sidhpurwala-huzaifa/mcp-security-scanner.git@<tag>"
+```
+
 ### Install from source
 
 ```bash
@@ -27,12 +33,12 @@ cd mcp-security-scanner
 python -m venv .venv
 source .venv/bin/activate
 
-# 3) Install dependencies
-pip install -r requirements.txt
-
-# 4) (Optional) Dev install for CLI entrypoints
-pip install -e .
+# 3) Install with the test server and development tools
+pip install -e ".[server,dev]"
 ```
+
+`pip install -e .` installs the scanner and `mcp-scan` entry point; the
+`insecure-mcp-server` test command and the test suite need `[server,dev]`.
 
 ### Verify release packaging
 
@@ -84,10 +90,41 @@ make a scan incomplete. CLI argument errors can also return `2`. Scan summaries
 go to stderr in JSON mode so stdout remains the report; verbose traces are human
 diagnostics and should not be combined with machine parsing.
 
+`--fail-on` selects what causes a non-zero exit: `any` (default, any failed
+finding), a severity threshold (`low`, `medium`, `high`, `critical`), `error`
+(only incomplete-scan errors), or `never` (always 0). `--baseline previous.json`
+filters out failures already present in a previous JSON report before applying
+the threshold; `--write-baseline previous.json` writes the current report for
+later comparisons. `--format sarif` emits SARIF 2.1.0 for CI code scanning.
+
+Reports include additive metadata: `scanner_version`, `spec_version`,
+`spec_sha256`, `transport`, `duration_ms`, `probes`, and optional `baseline`.
+Findings include an optional structured `evidence` object alongside `details`.
+`schema_version` remains `2`; legacy readers can ignore the new fields.
+
 HTTP health output uses `status: "ok"` or `"error"`, `initialize_http_status`,
 `enumeration_status`, and an `errors` mapping. An unavailable enumeration is
 `null`; a successfully retrieved empty enumeration is `[]`. `--only-health`
 returns `2` on an error and displays unavailable data explicitly.
+
+### Active probe outcomes
+
+### Probe levels and authorized use
+
+Only use the scanner against systems you are authorized to test. By default the
+scanner runs at `--probe-level safe`: it lists tools/resources/prompts and may
+read resources or send invalid prompt arguments, but it does **not** call tools
+with injection payloads or trigger remote-access probes. The safe default never
+sends tool-execution payloads.
+
+- `--probe-level passive`: enumeration and metadata checks only (no active probes).
+- `--probe-level safe` (default): read-only resource/prompt probes.
+- `--probe-level active --i-have-authorization`: X-02, A-03, and RC-01 tool calls
+  and other exploitation-style probes. Requires the explicit authorization flag.
+
+`--max-probes` caps probe requests, `--throttle` adds a delay between probes, and
+active probes are recorded in the report `probes` list. Active tool calls respect
+tool annotations where possible and should only be used with explicit approval.
 
 ### Active probe outcomes
 
@@ -191,7 +228,7 @@ insecure-mcp-server --host 127.0.0.1 --port 9001 --test 0/1/2/3/4/5/6/7
 
 ### Scan the server (HTTP, stdio, or SSE)
 ```bash
-# HTTP: Text report (--url is the MCP endpoint)
+# HTTP: Text report (--url is the MCP endpoint; the test server accepts /mcp, /rpc, and /)
 mcp-scan scan --url http://127.0.0.1:9001/mcp --format text
 
 # HTTP: JSON report
@@ -283,6 +320,68 @@ mcp-scan scan \
 - **--timeout <seconds>**: Per-request read timeout (default 12s). Increase for slow streams.
 - **--session-id <SID>**: Pre-established session (`Mcp-Session-Id` header).
 
+## Reporting and CI
+
+```bash
+# SARIF for code scanning / CI
+mcp-scan scan --url https://your-mcp.example.com/mcp --format sarif --output report.sarif
+
+# Fail only on high/critical findings, ignoring pre-existing baseline findings
+mcp-scan scan --url https://your-mcp.example.com/mcp --format json \
+  --baseline previous.json --fail-on high
+
+# Save a baseline and show coverage of declared checks
+mcp-scan scan --url https://your-mcp.example.com/mcp --format json --write-baseline baseline.json
+mcp-scan list-checks --format json
+```
+
+A composite GitHub Action (`action.yml`) is included. It installs the scanner,
+runs a scan, and writes a report to `${{ runner.temp }}/mcp-scan-report`.
+See the repository's `action.yml` inputs (`url`, `transport`, `format`,
+`fail-on`, `probe-level`, `extra-args`).
+
+## Authentication and connection options
+
+Tokens can be supplied through environment variables or files to keep them out
+of shell history and process listings:
+
+```bash
+export MCP_SCAN_TOKEN=...            # --auth-token
+export MCP_SCAN_CLIENT_SECRET=...    # --client-secret
+mcp-scan scan --url https://your-mcp.example.com/mcp \
+  --auth-type bearer --auth-token-file /run/secrets/token
+```
+
+TLS, proxy, client-certificate, and extra-header options are available for
+`scan`, `scan-range` (probe options), and `rpc`:
+
+```bash
+mcp-scan scan --url https://your-mcp.example.com/mcp \
+  --ca-bundle ./ca.pem --proxy http://proxy:8080 \
+  --cert ./client.pem --key ./client.key \
+  --header "X-Team: security"
+```
+
+`--insecure` disables TLS verification and prints a warning. Credentialed
+requests do not automatically follow redirects, and tokens embedded in target
+URLs are redacted from reports. Use `MCP_SCAN_TOKEN`/file inputs instead of
+command-line arguments whenever possible.
+
+## Development and CI
+
+```bash
+pip install -e ".[server,dev]"
+ruff check src tests
+mypy src
+bandit -q -r src/mcp_scanner -ll
+pip-audit
+python -m pytest tests/ -q --cov=src/mcp_scanner --cov-report=term
+```
+
+CI runs the test matrix on Python 3.10–3.13, plus Ruff, Mypy, Bandit, and
+`pip-audit`. See `SECURITY.md` and `CONTRIBUTING.md` for reporting and
+contribution guidance.
+
 ## Testing
 
 ### Running Tests
@@ -290,8 +389,7 @@ mcp-scan scan \
 # Set up environment (if not already done)
 python -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
-pip install -e .
+pip install -e ".[server,dev]"
 
 # Run all tests
 python -m pytest tests/ -v

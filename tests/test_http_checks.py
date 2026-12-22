@@ -4,10 +4,10 @@ Tests for http_checks module using security_checks refactor.
 Tests that security checks properly detect violations against the insecure MCP server.
 """
 
-import pytest
 import subprocess
 import time
-from unittest.mock import patch
+
+import pytest
 
 from src.mcp_scanner.http_checks import run_full_http_checks
 from src.mcp_scanner.spec import load_spec

@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/sidhpurwala-huzaifa/mcp-security-scanner/report.schema.json",
+  "title": "MCP Security Scanner report",
+  "type": "object",
+  "required": ["schema_version", "target", "started_at", "finished_at", "findings", "duration_ms", "summary"],
+  "properties": {
+    "schema_version": {"type": "integer"},
+    "target": {"type": "string"},
+    "started_at": {"type": "string", "format": "date-time"},
+    "finished_at": {"type": "string", "format": "date-time"},
+    "duration_ms": {"type": "integer", "minimum": 0},
+    "scanner_version": {"type": ["string", "null"]},
+    "spec_version": {"type": ["string", "null"]},
+    "spec_sha256": {"type": ["string", "null"]},
+    "transport": {"type": ["string", "null"]},
+    "probes": {"type": "array", "items": {"type": "object"}},
+    "baseline": {"type": ["object", "null"]},
+    "summary": {
+      "type": "object",
+      "required": ["passed", "failed", "errors", "skipped"],
+      "properties": {
+        "critical": {"type": "integer"},
+        "high": {"type": "integer"},
+        "medium": {"type": "integer"},
+        "low": {"type": "integer"},
+        "info": {"type": "integer"},
+        "passed": {"type": "integer"},
+        "failed": {"type": "integer"},
+        "errors": {"type": "integer"},
+        "skipped": {"type": "integer"}
+      },
+      "additionalProperties": false
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "category", "severity", "status", "passed", "details", "remediation", "references"],
+        "properties": {
+          "id": {"type": "string"},
+          "title": {"type": "string"},
+          "category": {"type": "string"},
+          "severity": {"type": "string", "enum": ["critical", "high", "medium", "low", "info"]},
+          "status": {"type": "string", "enum": ["pass", "fail", "error", "skipped"]},
+          "passed": {"type": ["boolean", "null"]},
+          "details": {"type": "string"},
+          "remediation": {"type": "array", "items": {"type": "string"}},
+          "references": {"type": "array", "items": {"type": "string"}},
+          "evidence": {}
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

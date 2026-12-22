@@ -3,9 +3,9 @@ import json
 import httpx
 import pytest
 
-from src.mcp_scanner.streamable_http import StreamableHttpSession, SessionError
 from src.mcp_scanner import http_checks
 from src.mcp_scanner.spec import load_spec
+from src.mcp_scanner.streamable_http import SessionError, StreamableHttpSession
 
 
 def init_result(**changes):

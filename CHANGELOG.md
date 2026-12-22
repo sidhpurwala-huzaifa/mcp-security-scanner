@@ -1,0 +1,36 @@
+# Changelog
+
+## Unreleased
+
+### Added
+
+- `--probe-level {passive,safe,active}` with `--i-have-authorization`,
+  `--max-probes`, `--throttle`, and probe logging; the safe default does not
+  execute tool payloads.
+- SARIF 2.1.0 output (`--format sarif`), `--fail-on` severity thresholds,
+  `--baseline` / `--write-baseline`, and `mcp-scan list-checks`.
+- Report metadata (`scanner_version`, `spec_version`, `spec_sha256`,
+  `transport`, `duration_ms`, `probes`, `baseline`) and a report JSON Schema.
+- Structured per-finding `evidence` where available.
+- Auth token/secret environment variables and file inputs; TLS CA, client
+  certificate, proxy, and custom header options for scan/RPC.
+- Pagination support for list methods and `resources/templates/list` for R-04.
+- Timeout, stderr draining, spec-shaped initialization, and
+  `notifications/initialized` for stdio; transport failures are reported as
+  errors instead of passes.
+- Issue/PR templates, SECURITY/CONTRIBUTING docs, Dependabot, PyPI publishing,
+  composite GitHub Action, and CI matrix (Python 3.10–3.13) with lint, type,
+  audit, and coverage gates.
+
+### Fixed
+
+- A-01 unauthenticated probe no longer sends caller credentials.
+- `--session-id` is preserved for HTTP/SSE sessions.
+- T-01 Origin probes use the real MCP endpoint; T-03 accepts 404 invalid-session.
+- A-02 skips non-OAuth servers and validates PKCE/endpoint metadata.
+- Declared-but-unimplemented checks are reported as skipped.
+- Report duration is measured correctly; target URLs and credentials are redacted.
+- `rpc` exits non-zero on errors.
+- Packaged spec is valid JSON and validated at load time; optional test-server
+  dependencies moved to the `server` extra.
+- Removed unused WebSocket/SSE scanner modules and the `websockets` dependency.

@@ -1,0 +1,33 @@
+name: Bug report
+description: Report incorrect scanner behavior, a crash, or a regression.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Include the observed output and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Reproduction steps
+      description: Commands, server setup, and relevant configuration.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Scanner version
+      placeholder: "0.1.5"
+  - type: dropdown
+    id: transport
+    attributes:
+      label: Transport
+      options: [auto, http, sse, stdio]
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or report excerpt
+      render: text
