@@ -340,6 +340,10 @@ runs a scan, and writes a report to `${{ runner.temp }}/mcp-scan-report`.
 See the repository's `action.yml` inputs (`url`, `transport`, `format`,
 `fail-on`, `probe-level`, `extra-args`).
 
+The action uses `actions/setup-python` v7, which requires a GitHub Actions
+runner supporting Node 24 (runner v2.327.1 or newer). GitHub-hosted runners
+already meet this requirement; self-hosted runners may need an upgrade.
+
 ## Authentication and connection options
 
 Tokens can be supplied through environment variables or files to keep them out
