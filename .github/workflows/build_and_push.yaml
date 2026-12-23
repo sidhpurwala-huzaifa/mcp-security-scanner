@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-22.04
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Cache Buildah storage
       - name: Cache Buildah storage
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -57,7 +57,7 @@ jobs:
       # Build multi-arch image
       - name: Build multi-arch image
         id: build-image
-        uses: redhat-actions/buildah-build@9dc2ade9b5db229966b5025ae266311e12f349c4 # v2
+        uses: redhat-actions/buildah-build@fe349219661724c38ee6c7c550cf888f5516b32e # v3.2.0
         with:
           image: mcp-aio/mcp-security-scanner
           tags: |
@@ -71,7 +71,7 @@ jobs:
       - name: Push To quay.io
         if: steps.meta.outputs.push == 'true'
         id: push-to-quay
-        uses: redhat-actions/push-to-registry@5860fc963bf8f2b3221773a023141612f010c469 # v2
+        uses: redhat-actions/push-to-registry@8574edeb4472e7345a0730cd12948183718000d3 # v3.0.1
         with:
           image: ${{ steps.build-image.outputs.image }}
           tags: ${{ steps.build-image.outputs.tags }}
