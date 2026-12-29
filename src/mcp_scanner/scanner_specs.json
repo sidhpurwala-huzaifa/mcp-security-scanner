@@ -445,6 +445,7 @@
       "title": "Rate limits & cost controls",
       "category": "tools",
       "severity": "medium",
+      "automation": "partial",
       "applies_to": [
         "remote-http",
         "local-stdio"

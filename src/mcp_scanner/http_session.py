@@ -46,6 +46,7 @@ class LegacySseSession(StreamableHttpSession):
             )
             response = self._context.__enter__()
             self.handshake_status = response.status_code
+            self.last_response_headers = dict(response.headers)
             self._record(direction="recv", status=response.status_code)
             if response.status_code != 200:
                 raise SessionError(f"Legacy handshake failed (HTTP {response.status_code})")
@@ -75,6 +76,7 @@ class LegacySseSession(StreamableHttpSession):
                                 timeout=max(0.001, deadline - time.monotonic()),
                                 follow_redirects=False) as response:
             self._record(direction="recv", status=response.status_code)
+            self.last_response_headers = dict(response.headers)
             self._last_post_error = self._error_body(response, deadline) if not 200 <= response.status_code < 300 else None
             return response.status_code
 
@@ -138,6 +140,10 @@ class HttpSession:
     @property
     def initialize_status(self):
         return self.active.initialize_status
+
+    @property
+    def last_response_headers(self):
+        return self.active.last_response_headers
 
     def initialize(self):
         try:

@@ -22,6 +22,9 @@
 - A-04 per-tool authorization safe subset: unauthenticated invocation of
   read-only tools via a credential-free HTTP client, reported as partial
   coverage (full scoped-RBAC and stdio remain out of scope).
+- X-04 rate-limit/cost-control probe: active bounded burst against a read-only
+  tool on HTTP and stdio, reporting 429/limit headers or response hints and
+  treating a completed burst with no limit signal as a low-confidence failure.
 - Manual-review classification for SC-01, SC-02, and KF-01: reports use a
   distinct manual-review reason, and `list-checks` exposes each check's
   `automation` category.

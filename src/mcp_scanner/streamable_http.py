@@ -83,6 +83,7 @@ class StreamableHttpSession:
         self.secrets = set()
         self.initialize_status = None
         self.capabilities = {}
+        self.last_response_headers: dict[str, str] = {}
         self._next_id = 1000  # Keep intentional scanner probe IDs separate.
         client.headers["Accept"] = "application/json, text/event-stream"
         # Preserve a caller-supplied session id (--session-id). Only clear a
@@ -104,6 +105,7 @@ class StreamableHttpSession:
         self._record(direction="send", request=payload)
         with self.client.stream("POST", self.url, json=payload, timeout=self.timeout) as response:
             status = response.status_code
+            self.last_response_headers = dict(response.headers)
             if payload.get("method") == "initialize" and payload.get("id") == 0:
                 self.initialize_status = status
             self._record(direction="recv", status=status)

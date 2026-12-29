@@ -1134,6 +1134,36 @@ def run_full_http_checks(
                         security_checks.derive_token_passthrough_finding(primary, kf02)
                     )
 
+        # X-04: rate limits & cost controls (active bounded burst)
+        x04 = spec_index.get("X-04")
+        if x04:
+            if not probes.active:
+                findings.append(
+                    _unevaluated(
+                        x04, Outcome.skipped,
+                        "Skipped: rate-limit burst requires --probe-level active "
+                        "(with --i-have-authorization)",
+                    )
+                )
+            else:
+                def x04_call(tool_name: str) -> Tuple[Optional[int], Dict[str, str], Any]:
+                    params = {"name": tool_name, "arguments": {}}
+                    probes.take("tools/call", params, check=x04.id)
+                    status, data = session.call("tools/call", params)
+                    return status, dict(session.last_response_headers), data
+
+                try:
+                    findings.append(
+                        security_checks.check_rate_limit_controls(tools, x04_call, x04)
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    findings.append(
+                        _unevaluated(
+                            x04, Outcome.error,
+                            _diagnostic(f"{type(exc).__name__}: {exc}", headers),
+                        )
+                    )
+
         _append_unimplemented(findings, spec_index)
 
     finally:

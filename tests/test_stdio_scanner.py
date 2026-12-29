@@ -448,6 +448,104 @@ class TestRunChecksStdio:
         assert l01.status == Outcome.error
 
 
+    @patch('src.mcp_scanner.stdio_scanner.StdioClient')
+    def test_x04_reports_rate_limit_hint(self, mock_stdio_client, spec_index):
+        mock_client = Mock()
+        mock_client.send_recv.side_effect = [
+            {"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {}}},
+            {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{
+                "name": "list_items", "description": "List items",
+                "annotations": {"readOnlyHint": True},
+                "inputSchema": {"type": "object", "properties": {}},
+            }]}},
+            {"jsonrpc": "2.0", "id": 3, "error": {"code": -32000, "message": "rate limit exceeded"}},
+        ]
+        mock_client.close.return_value = None
+        mock_stdio_client.return_value = mock_client
+
+        findings = run_checks_stdio(
+            "ignored",
+            {key: spec_index[key] for key in ("BASE-01", "X-04")},
+            probe_level="active",
+        )
+        x04 = next(finding for finding in findings if finding.id == "X-04")
+        assert x04.status == Outcome.passed
+        assert x04.evidence["signals"] == ["response_hint"]
+        assert x04.evidence["burst"] == 1
+
+    @patch('src.mcp_scanner.stdio_scanner.StdioClient')
+    def test_x04_completed_burst_without_limits_is_failure(self, mock_stdio_client, spec_index):
+        mock_client = Mock()
+        tool = {
+            "name": "list_items", "description": "List items",
+            "annotations": {"readOnlyHint": True},
+            "inputSchema": {"type": "object", "properties": {}},
+        }
+        mock_client.send_recv.side_effect = [
+            {"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {}}},
+            {"jsonrpc": "2.0", "id": 2, "result": {"tools": [tool]}},
+            *[{"jsonrpc": "2.0", "id": 3 + i, "result": {"content": []}} for i in range(5)],
+        ]
+        mock_client.close.return_value = None
+        mock_stdio_client.return_value = mock_client
+
+        findings = run_checks_stdio(
+            "ignored",
+            {key: spec_index[key] for key in ("BASE-01", "X-04")},
+            probe_level="active",
+        )
+        x04 = next(finding for finding in findings if finding.id == "X-04")
+        assert x04.status == Outcome.failed
+        assert x04.evidence["burst"] == 5
+        assert x04.evidence["limit_observed"] is False
+        assert len(mock_client.send_recv.call_args_list) == 7
+
+    @patch('src.mcp_scanner.stdio_scanner.StdioClient')
+    def test_x04_skips_without_safe_read_only_tool(self, mock_stdio_client, spec_index):
+        mock_client = Mock()
+        mock_client.send_recv.side_effect = [
+            {"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {}}},
+            {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{
+                "name": "exec_command", "description": "Execute shell command",
+                "inputSchema": {"type": "object", "properties": {}},
+            }]}},
+        ]
+        mock_client.close.return_value = None
+        mock_stdio_client.return_value = mock_client
+
+        findings = run_checks_stdio(
+            "ignored",
+            {key: spec_index[key] for key in ("BASE-01", "X-04")},
+            probe_level="active",
+        )
+        x04 = next(finding for finding in findings if finding.id == "X-04")
+        assert x04.status == Outcome.skipped
+        assert "no read-only tools" in x04.details
+
+    @patch('src.mcp_scanner.stdio_scanner.StdioClient')
+    def test_x04_tool_transport_failure_is_error(self, mock_stdio_client, spec_index):
+        mock_client = Mock()
+        mock_client.send_recv.side_effect = [
+            {"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {}}},
+            {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{
+                "name": "list_items", "description": "List items",
+                "annotations": {"readOnlyHint": True},
+                "inputSchema": {"type": "object", "properties": {}},
+            }]}},
+            {"error": "process_died", "exit_code": 1},
+        ]
+        mock_client.close.return_value = None
+        mock_stdio_client.return_value = mock_client
+
+        findings = run_checks_stdio(
+            "ignored",
+            {key: spec_index[key] for key in ("BASE-01", "X-04")},
+            probe_level="active",
+        )
+        x04 = next(finding for finding in findings if finding.id == "X-04")
+        assert x04.status == Outcome.error
+
+
 class TestGetStdioHealth:
     """Test the get_stdio_health function."""
 
@@ -592,12 +690,12 @@ if __name__ == "__main__":
 
         findings = run_checks_stdio(cmd, spec_index)
 
-        # Should have findings for 13 security checks (A-01 skipped for stdio transport)
-        assert len(findings) == 13
+        # Should have findings for 14 security checks (A-01 skipped for stdio transport)
+        assert len(findings) == 14
 
         # Check that we have the expected check IDs (A-01 excluded for stdio)
         check_ids = {f.id for f in findings}
-        expected_ids = {"BASE-01", "X-01", "P-02", "X-03", "R-01", "R-02", "R-03", "X-02", "A-03", "KF-02", "L-01", "P-03", "RC-01"}
+        expected_ids = {"BASE-01", "X-01", "P-02", "X-03", "R-01", "R-02", "R-03", "X-02", "A-03", "KF-02", "L-01", "X-04", "P-03", "RC-01"}
         assert check_ids == expected_ids
 
         # A-01 should be skipped (not applicable to local stdio transport)
