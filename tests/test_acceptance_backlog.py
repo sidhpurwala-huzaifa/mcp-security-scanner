@@ -838,7 +838,7 @@ def test_container_and_oss_files_present():
         assert Path(path).is_file(), path
     readme = Path("README.md").read_text()
     assert "Declared but not yet implemented" in readme
-    for missing in ("A-04", "X-04", "S-01", "L-01", "SC-01", "SC-02", "KF-01", "KF-02", "KF-04"):
+    for missing in ("A-04", "X-04", "S-01", "L-01", "SC-01", "SC-02", "KF-01", "KF-02"):
         assert missing in readme
 
 
