@@ -559,6 +559,19 @@ def run_full_http_checks(
             except Exception as exc:  # noqa: BLE001
                 findings.append(_unevaluated(a02, Outcome.error, _diagnostic(f"{type(exc).__name__}: {exc}", headers)))
 
+        # L-01 audit-log leakage requires local log access; remote HTTP scans
+        # cannot observe the server's logs or stderr. Emit this before endpoint
+        # discovery so it is not mislabeled as "not implemented" on init failure.
+        l01 = spec_index.get("L-01")
+        if l01:
+            findings.append(
+                _unevaluated(
+                    l01, Outcome.skipped,
+                    "Skipped: HTTP scans cannot observe server logs/stderr; "
+                    "review logs manually or scan over stdio",
+                )
+            )
+
         # Endpoint selection relies solely on provided URLs; skip capability-based refinement
         msg_url_cache, init_obj = _discover_endpoint()
         problem = init_error or _initialization_problem(init_status, init_obj)

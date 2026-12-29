@@ -16,6 +16,9 @@
   credential-free probe without sending an extra request.
 - KF-02 token pass-through exposure check, derived from A-03's active
   upstream-access probe on both HTTP and stdio without a duplicate tool call.
+- L-01 audit-log leakage check for stdio: invokes a read-only tool and
+  inspects captured stderr for secrets without writing raw log text or secret
+  values into reports; HTTP reports the check as not observable.
 - Manual-review classification for SC-01, SC-02, and KF-01: reports use a
   distinct manual-review reason, and `list-checks` exposes each check's
   `automation` category.

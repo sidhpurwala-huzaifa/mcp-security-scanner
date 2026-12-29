@@ -361,9 +361,11 @@ def scan_cmd(url: str, spec: Optional[str], fmt: str, verbose: bool, explain_id:
     probe_log: List[Dict[str, Any]] = []
     if transport == "stdio":
         assert command is not None
+        known_secrets = sorted(_DiagnosticHeaders(auth_headers).secrets)
         report = scan_stdio(
             command, spec_index, timeout=timeout, probe_level=probe_level,
             max_probes=max_probes, throttle=throttle, probe_log=probe_log,
+            known_secrets=known_secrets,
             started_at=started_at, spec_version=spec_meta.schema_version,
             spec_sha256=spec_meta.sha256,
         )

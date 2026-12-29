@@ -57,6 +57,20 @@ def _finding(
     )
 
 
+def _skipped_finding(spec: SpecCheck, details: str, evidence: Any = None) -> Finding:
+    return Finding(
+        id=spec.id,
+        title=spec.title,
+        category=spec.category,
+        severity=Severity(spec.severity),
+        status=Outcome.skipped,
+        details=details,
+        remediation=spec.remediation,
+        references=spec.references,
+        evidence=evidence,
+    )
+
+
 def _ensure_dict_response(resp: Any) -> dict[str, Any]:
     """Raise ProbeError for stdio transport failures or malformed responses."""
     if not isinstance(resp, dict):
@@ -423,6 +437,90 @@ def derive_token_passthrough_finding(primary: Finding, secondary: SpecCheck) -> 
     return _finding(
         secondary, primary.status == Outcome.passed, primary.details, evidence,
     )
+
+
+_SECRET_PATTERNS = (
+    ("bearer_token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{6,}")),
+    ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")),
+    ("api_key", re.compile(r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{3,}")),
+    ("github_token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}")),
+    ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("slack_token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}")),
+    ("credential_assignment", re.compile(
+        r"(?i)\b(?:access_token|refresh_token|api[_-]?key|client_secret|password|passwd|secret)"
+        r"\b\s*[:=]\s*[\"']?(?!(?:true|false|null|none)\b)[A-Za-z0-9._~+/=-]{4,}"
+    )),
+)
+_CORRELATION_PATTERNS = (
+    re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"),
+    re.compile(
+        r"(?i)\b(?:request|action|session|trace|correlation)[ _-]?id\b\s*[:=]\s*[A-Za-z0-9._:-]+"
+    ),
+)
+
+
+def _select_read_only_tool(tools: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    for tool in tools or []:
+        name = tool.get("name")
+        if not isinstance(name, str) or not name:
+            continue
+        annotations = tool.get("annotations")
+        if not isinstance(annotations, dict):
+            continue
+        if annotations.get("readOnlyHint") is not True or annotations.get("destructiveHint") is True:
+            continue
+        schema = tool.get("inputSchema")
+        required = schema.get("required") if isinstance(schema, dict) else None
+        if isinstance(required, list) and required:
+            continue
+        return tool
+    return None
+
+
+def check_audit_log_leakage(
+    tools: list[dict[str, Any]],
+    send_recv_func: Callable[[str, dict[str, Any]], dict[str, Any]],
+    stderr_func: Callable[[], str],
+    spec: SpecCheck,
+    known_secrets: Optional[list[str]] = None,
+) -> Finding:
+    """L-01: Audit logs without secret leakage (active stdio probe)."""
+    tool = _select_read_only_tool(tools)
+    if tool is None:
+        return _skipped_finding(
+            spec,
+            "Skipped: no tool with readOnlyHint and no required arguments is available for the log probe",
+        )
+    name = tool["name"]
+    send_recv_func("tools/call", {"name": name, "arguments": {}})
+    stderr_text = stderr_func() or ""
+    if not stderr_text.strip():
+        return _skipped_finding(
+            spec,
+            "Skipped: no stderr output was captured after the tool probe; logs may be written elsewhere",
+        )
+    secret_types: set[str] = set()
+    for secret in known_secrets or []:
+        if not isinstance(secret, str) or not secret:
+            continue
+        if len(secret) < 4:
+            present = re.search(r"(?<!\w)" + re.escape(secret) + r"(?!\w)", stderr_text) is not None
+        else:
+            present = secret in stderr_text
+        if present:
+            secret_types.add("configured_secret")
+    for kind, pattern in _SECRET_PATTERNS:
+        if pattern.search(stderr_text):
+            secret_types.add(kind)
+    correlation_observed = any(
+        pattern.search(stderr_text) for pattern in _CORRELATION_PATTERNS
+    )
+    evidence = {
+        "tool": name,
+        "secret_types": sorted(secret_types),
+        "correlation_id_observed": correlation_observed,
+    }
+    return _finding(spec, passed=not secret_types, details=json.dumps(evidence), evidence=evidence)
 
 
 def check_indirect_prompt_injection(
