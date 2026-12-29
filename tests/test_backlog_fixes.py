@@ -385,10 +385,13 @@ def test_all_declared_checks_are_reported(monkeypatch):
     # KF-02 shares A-03's active probe, so it is skipped at the safe default.
     assert by_id["KF-02"].status == Outcome.skipped
     assert "probe-level active" in by_id["KF-02"].details
-    missing = {"A-04", "KF-01", "L-01", "S-01", "SC-01", "SC-02", "X-04"}
+    missing = {"A-04", "L-01", "S-01", "X-04"}
     for check_id in missing:
         assert by_id[check_id].status == Outcome.skipped
         assert "not implemented" in by_id[check_id].details
+    for check_id in ("KF-01", "SC-01", "SC-02"):
+        assert by_id[check_id].status == Outcome.skipped
+        assert "Manual review" in by_id[check_id].details
 
 
 # --- #36 templates + pagination -----------------------------------------
@@ -781,6 +784,11 @@ def test_list_checks_reports_coverage():
     assert data["implemented"] == 22
     missing = {row["id"] for row in data["checks"] if not row["implemented"]}
     assert missing == {"A-04", "KF-01", "L-01", "S-01", "SC-01", "SC-02", "X-04"}
+    automation = {row["id"]: row["automation"] for row in data["checks"]}
+    assert {
+        check_id for check_id, kind in automation.items() if kind == "manual"
+    } == {"KF-01", "SC-01", "SC-02"}
+    assert automation["KF-04"] == "automated"
 
 
 # --- #43 spec validation / packaging ------------------------------------
@@ -801,6 +809,15 @@ def test_spec_file_is_valid_json_and_validated(tmp_path):
     invalid.write_text(json.dumps({"checks": [{**entry, "severity": "urgent"}]}))
     with pytest.raises(ValueError, match="failed validation"):
         load_spec(invalid)
+    invalid_automation = tmp_path / "invalid-automation.json"
+    invalid_automation.write_text(
+        json.dumps({"checks": [{**entry, "automation": "sometimes"}]})
+    )
+    with pytest.raises(ValueError, match="automation"):
+        load_spec(invalid_automation)
+    bundled = load_spec()
+    assert bundled["X-01"].automation == "automated"
+    assert bundled["KF-01"].automation == "manual"
 
 
 def test_pyproject_declares_optional_server_and_dev_deps():

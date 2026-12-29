@@ -402,13 +402,18 @@ The stdio scan path implements these 12:
 Declared but not yet implemented on any transport (reported as `skipped`, never
 as passes):
 
-`A-04`, `X-04`, `S-01`, `L-01`, `SC-01`, `SC-02`, `KF-01`.
+`A-04`, `X-04`, `S-01`, `L-01`.
+
+Manual-review checks (not automatable; reported as `skipped` with a distinct
+manual-review reason):
+
+`KF-01`, `SC-01`, `SC-02`.
 
 Checks that apply only to one transport, or that are not implemented for the
 selected transport, are also reported as `skipped` with a reason.
 
 Run `mcp-scan list-checks` (optionally `--format json`) to see the live coverage
-for the spec currently loaded.
+and automation classification for the spec currently loaded.
 
 ## Testing
 

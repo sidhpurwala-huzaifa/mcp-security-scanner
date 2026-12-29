@@ -43,6 +43,10 @@ IMPLEMENTED_CHECKS = frozenset(
 )
 
 _SEVERITIES = ("critical", "high", "medium", "low", "info")
+_AUTOMATION = ("automated", "partial", "manual")
+MANUAL_REVIEW_DETAILS = (
+    "Manual review required: this check cannot be reliably evaluated by an automated scan"
+)
 
 
 def _validate_raw(raw: Dict[str, Any]) -> None:
@@ -63,6 +67,9 @@ def _validate_raw(raw: Dict[str, Any]) -> None:
                 errors.append(f"{where}.{field}: must be a non-empty string")
         if check.get("severity") not in _SEVERITIES and isinstance(check.get("severity"), str):
             errors.append(f"{where}.severity: must be one of {list(_SEVERITIES)}")
+        automation = check.get("automation")
+        if automation is not None and automation not in _AUTOMATION:
+            errors.append(f"{where}.automation: must be one of {list(_AUTOMATION)}")
         applies = check.get("applies_to")
         if not isinstance(applies, list) or not applies or not all(isinstance(x, str) for x in applies):
             errors.append(f"{where}.applies_to: must be a non-empty list of strings")
@@ -83,6 +90,14 @@ class SpecCheck:
     applies_to: List[str]
     remediation: List[str]
     references: List[str]
+    automation: str = "automated"
+
+
+def skip_details(check: SpecCheck, fallback: str) -> str:
+    """Return a distinct reason for checks that require manual review."""
+    if check.automation == "manual":
+        return MANUAL_REVIEW_DETAILS
+    return fallback
 
 
 @dataclass
@@ -146,6 +161,7 @@ def load_spec(spec_path: Optional[Path] = None) -> Dict[str, SpecCheck]:
             applies_to=c["applies_to"],
             remediation=c.get("remediation", []),
             references=c.get("references", []),
+            automation=c.get("automation", "automated"),
         )
     return checks
 

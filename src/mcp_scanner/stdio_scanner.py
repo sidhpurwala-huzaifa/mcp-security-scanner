@@ -11,7 +11,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from . import __version__, security_checks
 from .models import Finding, Outcome, Report, Severity
-from .spec import SpecCheck
+from .spec import SpecCheck, skip_details
 
 _ACTIVE_ONLY = frozenset({"X-02", "A-03", "KF-02", "RC-01"})
 _PASSIVE_SKIPPED = frozenset({"R-01", "R-02", "R-03", "P-03"})
@@ -517,7 +517,10 @@ def scan_stdio(
     for check_id, check in spec_index.items():
         if check_id not in emitted:
             findings.append(
-                _unevaluated(check, Outcome.skipped, "Check not implemented for the stdio transport")
+                _unevaluated(
+                    check, Outcome.skipped,
+                    skip_details(check, "Check not implemented for the stdio transport"),
+                )
             )
     return Report.new(
         target=f"stdio:{cmd}",

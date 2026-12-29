@@ -15,7 +15,7 @@ from .http_session import HttpSession
 from .models import Finding, Outcome, Severity
 from .probe_outcomes import ProbeOutcome
 from .redaction import redact_url
-from .spec import SpecCheck, load_spec
+from .spec import SpecCheck, load_spec, skip_details
 
 
 def _set_mcp_http_headers(client: httpx.Client) -> None:
@@ -225,7 +225,10 @@ def _append_unimplemented(findings: List[Finding], spec_index: Dict[str, SpecChe
     for check_id, check in spec_index.items():
         if check_id not in emitted:
             findings.append(
-                _unevaluated(check, Outcome.skipped, "Check not implemented by this scanner version")
+                _unevaluated(
+                    check, Outcome.skipped,
+                    skip_details(check, "Check not implemented by this scanner version"),
+                )
             )
 
 
