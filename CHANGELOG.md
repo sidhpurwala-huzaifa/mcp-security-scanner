@@ -14,6 +14,8 @@
 - Structured per-finding `evidence` where available.
 - KF-04 unauthenticated remote server check, derived from A-01's
   credential-free probe without sending an extra request.
+- KF-02 token pass-through exposure check, derived from A-03's active
+  upstream-access probe on both HTTP and stdio without a duplicate tool call.
 - Auth token/secret environment variables and file inputs; TLS CA, client
   certificate, proxy, and custom header options for scan/RPC.
 - Pagination support for list methods and `resources/templates/list` for R-04.

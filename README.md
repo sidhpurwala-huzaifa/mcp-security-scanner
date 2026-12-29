@@ -388,21 +388,21 @@ contribution guidance.
 
 ## Check coverage
 
-The default spec declares 29 checks. The HTTP scan path implements these 21:
+The default spec declares 29 checks. The HTTP scan path implements these 22:
 
-`BASE-01`, `A-01`, `A-02`, `A-03`, `T-01`, `T-02`, `T-03`, `KF-03`, `KF-04`,
-`X-01`, `X-02`, `X-03`, `P-01`, `P-02`, `P-03`, `R-01`, `R-02`, `R-03`,
-`R-04`, `R-05`, `RC-01`.
+`BASE-01`, `A-01`, `A-02`, `A-03`, `T-01`, `T-02`, `T-03`, `KF-02`, `KF-03`,
+`KF-04`, `X-01`, `X-02`, `X-03`, `P-01`, `P-02`, `P-03`, `R-01`, `R-02`,
+`R-03`, `R-04`, `R-05`, `RC-01`.
 
-The stdio scan path implements these 11:
+The stdio scan path implements these 12:
 
-`BASE-01`, `A-03`, `P-02`, `P-03`, `R-01`, `R-02`, `R-03`, `RC-01`, `X-01`,
-`X-02`, `X-03`.
+`BASE-01`, `A-03`, `KF-02`, `P-02`, `P-03`, `R-01`, `R-02`, `R-03`, `RC-01`,
+`X-01`, `X-02`, `X-03`.
 
 Declared but not yet implemented on any transport (reported as `skipped`, never
 as passes):
 
-`A-04`, `X-04`, `S-01`, `L-01`, `SC-01`, `SC-02`, `KF-01`, `KF-02`.
+`A-04`, `X-04`, `S-01`, `L-01`, `SC-01`, `SC-02`, `KF-01`.
 
 Checks that apply only to one transport, or that are not implemented for the
 selected transport, are also reported as `skipped` with a reason.

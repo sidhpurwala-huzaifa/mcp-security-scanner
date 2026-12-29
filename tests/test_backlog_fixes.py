@@ -382,7 +382,10 @@ def test_all_declared_checks_are_reported(monkeypatch):
     assert set(by_id) == set(spec)
     # KF-04 is derived from A-01's credential-free probe.
     assert by_id["KF-04"].status == Outcome.failed
-    missing = {"A-04", "KF-01", "KF-02", "L-01", "S-01", "SC-01", "SC-02", "X-04"}
+    # KF-02 shares A-03's active probe, so it is skipped at the safe default.
+    assert by_id["KF-02"].status == Outcome.skipped
+    assert "probe-level active" in by_id["KF-02"].details
+    missing = {"A-04", "KF-01", "L-01", "S-01", "SC-01", "SC-02", "X-04"}
     for check_id in missing:
         assert by_id[check_id].status == Outcome.skipped
         assert "not implemented" in by_id[check_id].details
@@ -569,6 +572,53 @@ def test_active_mode_runs_probes_and_logs_them(monkeypatch):
     assert log and all(entry["method"] == "tools/call" for entry in log)
 
 
+def test_kf02_reuses_a03_probe_and_derives_finding(monkeypatch):
+    seen = []
+    install(monkeypatch, _probe_server(seen))
+    spec = load_spec()
+    findings = http_checks.run_full_http_checks(
+        "https://example.test/mcp",
+        {k: spec[k] for k in ("A-03", "KF-02")},
+        transport="http", probe_level="active",
+    )
+    by_id = {f.id: f for f in findings}
+    assert by_id["A-03"].status == Outcome.failed
+    assert by_id["KF-02"].status == Outcome.failed
+    assert by_id["KF-02"].evidence == {"leaked": True, "derived_from": "A-03"}
+    token_calls = [
+        p for p in seen
+        if p["method"] == "tools/call" and p["params"]["name"] == "upstream_access"
+    ]
+    assert len(token_calls) == 1
+
+
+def test_kf02_reuses_a03_probe_error(monkeypatch):
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(404)
+        p = json.loads(request.content)
+        if p["method"] == "initialize":
+            return init_reply(p)
+        if p["method"] == "notifications/initialized":
+            return httpx.Response(202)
+        if p["method"] == "tools/list":
+            return reply(p, {"tools": []})
+        if p["method"] == "tools/call":
+            return httpx.Response(503)
+        return reply(p, {})
+
+    install(monkeypatch, handler)
+    spec = load_spec()
+    findings = http_checks.run_full_http_checks(
+        "https://example.test/mcp",
+        {k: spec[k] for k in ("A-03", "KF-02")},
+        transport="http", probe_level="active",
+    )
+    by_id = {f.id: f for f in findings}
+    assert by_id["A-03"].status == Outcome.error
+    assert by_id["KF-02"].status == Outcome.error
+
+
 def test_probe_budget_is_enforced(monkeypatch):
     def handler(request):
         if request.method == "GET":
@@ -728,9 +778,9 @@ def test_list_checks_reports_coverage():
     assert result.exit_code == 0, result.output
     data = json.loads(result.stdout)
     assert data["total"] == 29
-    assert data["implemented"] == 21
+    assert data["implemented"] == 22
     missing = {row["id"] for row in data["checks"] if not row["implemented"]}
-    assert missing == {"A-04", "KF-01", "KF-02", "L-01", "S-01", "SC-01", "SC-02", "X-04"}
+    assert missing == {"A-04", "KF-01", "L-01", "S-01", "SC-01", "SC-02", "X-04"}
 
 
 # --- #43 spec validation / packaging ------------------------------------

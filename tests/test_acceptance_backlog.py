@@ -329,7 +329,7 @@ def test_scan_stdio_reports_every_declared_check(mock_run):
     spec = load_spec()
     implemented_stdio = [
         "BASE-01", "X-01", "P-02", "X-03", "R-01", "R-02", "R-03",
-        "X-02", "A-03", "P-03", "RC-01",
+        "X-02", "A-03", "KF-02", "P-03", "RC-01",
     ]
     mock_run.return_value = [
         Finding(id=spec[key].id, title=spec[key].title, category=spec[key].category,
@@ -339,7 +339,7 @@ def test_scan_stdio_reports_every_declared_check(mock_run):
     report = scan_stdio("ignored", spec)
     by_id = {f.id: f for f in report.findings}
     assert set(by_id) == set(spec)
-    missing = {"A-04", "KF-01", "KF-02", "KF-04", "L-01", "S-01", "SC-01", "SC-02", "X-04"}
+    missing = {"A-04", "KF-01", "KF-04", "L-01", "S-01", "SC-01", "SC-02", "X-04"}
     for check_id in missing:
         assert by_id[check_id].status == Outcome.skipped
         assert "not implemented" in by_id[check_id].details
@@ -373,7 +373,7 @@ def test_stdio_stderr_flood_does_not_deadlock(tmp_path):
 
 # --- #34 stdio outcome matrix -------------------------------------------
 
-@pytest.mark.parametrize("check_id", ["R-01", "R-02", "X-02", "A-03", "RC-01"])
+@pytest.mark.parametrize("check_id", ["R-01", "R-02", "X-02", "A-03", "KF-02", "RC-01"])
 @patch("src.mcp_scanner.stdio_scanner.StdioClient")
 def test_stdio_transport_failure_matrix_is_error(mock_client_cls, check_id):
     tools = []
@@ -838,7 +838,7 @@ def test_container_and_oss_files_present():
         assert Path(path).is_file(), path
     readme = Path("README.md").read_text()
     assert "Declared but not yet implemented" in readme
-    for missing in ("A-04", "X-04", "S-01", "L-01", "SC-01", "SC-02", "KF-01", "KF-02"):
+    for missing in ("A-04", "X-04", "S-01", "L-01", "SC-01", "SC-02", "KF-01"):
         assert missing in readme
 
 

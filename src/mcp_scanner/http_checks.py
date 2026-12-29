@@ -566,7 +566,7 @@ def run_full_http_checks(
             base = spec_index.get("BASE-01") or load_spec()["BASE-01"]
             findings.append(_unevaluated(base, Outcome.error, reason))
             dependent_ids = {
-                "A-01", "KF-04", "A-03", "T-03", "RC-01", "X-01", "X-02", "X-03",
+                "A-01", "KF-04", "A-03", "KF-02", "T-03", "RC-01", "X-01", "X-02", "X-03",
                 "P-01", "P-02", "P-03", "R-01", "R-02", "R-03", "R-04", "R-05",
             }
             for key, check in spec_index.items():
@@ -991,20 +991,32 @@ def run_full_http_checks(
                             )
                         )
 
-        # A-03 token pass-through via tool (active)
+        # A-03/KF-02 token pass-through via tool (active). KF-02 is the
+        # known-failure framing of the same exposure, so it is derived from
+        # A-03's observation instead of invoking the tool twice.
         a03 = spec_index.get("A-03")
-        if a03:
+        kf02 = spec_index.get("KF-02")
+        token_checks = [check for check in (a03, kf02) if check is not None]
+        if token_checks:
             if not probes.active:
-                findings.append(
-                    _unevaluated(
-                        a03, Outcome.skipped,
-                        "Skipped: token pass-through tool call requires --probe-level active "
-                        "(with --i-have-authorization)",
+                for check in token_checks:
+                    findings.append(
+                        _unevaluated(
+                            check, Outcome.skipped,
+                            "Skipped: token pass-through tool call requires --probe-level active "
+                            "(with --i-have-authorization)",
+                        )
                     )
-                )
             else:
-                with probe_boundary(a03):
-                    findings.append(security_checks.check_token_passthrough(rpc, a03))
+                probe_check = a03 or kf02
+                assert probe_check is not None
+                with probe_boundary(probe_check):
+                    findings.append(security_checks.check_token_passthrough(rpc, probe_check))
+                if a03 and kf02:
+                    primary = next(finding for finding in findings if finding.id == a03.id)
+                    findings.append(
+                        security_checks.derive_token_passthrough_finding(primary, kf02)
+                    )
 
         _append_unimplemented(findings, spec_index)
 
