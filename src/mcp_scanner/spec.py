@@ -21,6 +21,7 @@ IMPLEMENTED_CHECKS = frozenset(
         "A-01",
         "A-02",
         "A-03",
+        "A-04",
         "KF-02",
         "T-01",
         "T-02",

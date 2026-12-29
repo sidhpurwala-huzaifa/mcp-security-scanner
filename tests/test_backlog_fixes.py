@@ -387,7 +387,9 @@ def test_all_declared_checks_are_reported(monkeypatch):
     assert "probe-level active" in by_id["KF-02"].details
     assert by_id["L-01"].status == Outcome.skipped
     assert "HTTP scans cannot observe server logs" in by_id["L-01"].details
-    missing = {"A-04", "S-01", "X-04"}
+    assert by_id["A-04"].status == Outcome.skipped
+    assert "probe-level active" in by_id["A-04"].details
+    missing = {"S-01", "X-04"}
     for check_id in missing:
         assert by_id[check_id].status == Outcome.skipped
         assert "not implemented" in by_id[check_id].details
@@ -407,6 +409,170 @@ def test_l01_is_skipped_for_http_scans(monkeypatch):
     l01 = next(finding for finding in findings if finding.id == "L-01")
     assert l01.status == Outcome.skipped
     assert "HTTP scans cannot observe server logs" in l01.details
+
+
+def test_a04_passes_with_unauthenticated_read_only_probe(monkeypatch):
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if request.method == "GET":
+            return httpx.Response(404)
+        p = json.loads(request.content)
+        if p["method"] == "initialize":
+            if request.headers.get("authorization") != "Bearer secret-token":
+                return httpx.Response(401)
+            return init_reply(p)
+        if p["method"] == "notifications/initialized":
+            return httpx.Response(202)
+        if p["method"] == "tools/list":
+            return reply(p, {"tools": [
+                {"name": "list_items", "description": "List items",
+                 "annotations": {"readOnlyHint": True},
+                 "inputSchema": {"type": "object", "properties": {}}},
+                {"name": "delete_item", "description": "Delete items",
+                 "annotations": {"destructiveHint": True},
+                 "inputSchema": {"type": "object", "properties": {}}},
+                {"name": "get_item", "description": "Get item",
+                 "annotations": {"readOnlyHint": True},
+                 "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}},
+                                 "required": ["id"]}},
+            ]})
+        if p["method"] == "tools/call":
+            return httpx.Response(401)
+        return reply(p, {})
+
+    install(monkeypatch, handler)
+    spec = load_spec()
+    findings = http_checks.run_full_http_checks(
+        "https://example.test/mcp",
+        {"BASE-01": spec["BASE-01"], "A-04": spec["A-04"]},
+        headers={"Authorization": "Bearer secret-token"},
+        transport="http", probe_level="active",
+    )
+    a04 = next(finding for finding in findings if finding.id == "A-04")
+    assert a04.status == Outcome.passed
+    assert a04.evidence == {
+        "mode": "unauthenticated",
+        "coverage": "partial",
+        "tools_probed": ["list_items"],
+        "protected_tools": ["list_items"],
+        "accessible_tools": [],
+        "inconclusive_tools": [],
+    }
+    tool_calls = [
+        r for r in seen
+        if r.method == "POST" and json.loads(r.content).get("method") == "tools/call"
+    ]
+    assert len(tool_calls) == 1
+    assert "authorization" not in tool_calls[0].headers
+    assert json.loads(tool_calls[0].content)["params"] == {
+        "name": "list_items", "arguments": {},
+    }
+
+
+def test_a04_fails_when_tool_is_accessible_without_credentials(monkeypatch):
+    tool = {
+        "name": "list_items", "description": "List items",
+        "annotations": {"readOnlyHint": True},
+        "inputSchema": {"type": "object", "properties": {}},
+    }
+
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(404)
+        p = json.loads(request.content)
+        if p["method"] == "initialize":
+            return init_reply(p)
+        if p["method"] == "notifications/initialized":
+            return httpx.Response(202)
+        if p["method"] == "tools/list":
+            return reply(p, {"tools": [tool]})
+        if p["method"] == "tools/call":
+            return reply(p, {"content": []})
+        return reply(p, {})
+
+    install(monkeypatch, handler)
+    spec = load_spec()
+    findings = http_checks.run_full_http_checks(
+        "https://example.test/mcp",
+        {"BASE-01": spec["BASE-01"], "A-04": spec["A-04"]},
+        transport="http", probe_level="active",
+    )
+    a04 = next(finding for finding in findings if finding.id == "A-04")
+    assert a04.status == Outcome.failed
+    assert a04.evidence["accessible_tools"] == ["list_items"]
+    assert a04.evidence["protected_tools"] == []
+
+
+def test_a04_skips_without_safe_read_only_tools(monkeypatch):
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if request.method == "GET":
+            return httpx.Response(404)
+        p = json.loads(request.content)
+        if p["method"] == "initialize":
+            return init_reply(p)
+        if p["method"] == "notifications/initialized":
+            return httpx.Response(202)
+        if p["method"] == "tools/list":
+            return reply(p, {"tools": [
+                {"name": "exec_command", "description": "Execute shell command",
+                 "inputSchema": {"type": "object", "properties": {}}},
+                {"name": "get_item", "description": "Get item",
+                 "annotations": {"readOnlyHint": True},
+                 "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}},
+                                 "required": ["id"]}},
+            ]})
+        if p["method"] == "tools/call":
+            raise AssertionError("unsafe tool was invoked")
+        return reply(p, {})
+
+    install(monkeypatch, handler)
+    spec = load_spec()
+    findings = http_checks.run_full_http_checks(
+        "https://example.test/mcp",
+        {"BASE-01": spec["BASE-01"], "A-04": spec["A-04"]},
+        transport="http", probe_level="active",
+    )
+    a04 = next(finding for finding in findings if finding.id == "A-04")
+    assert a04.status == Outcome.skipped
+    assert "no read-only tools" in a04.details
+
+
+def test_a04_inconclusive_tool_status_is_error(monkeypatch):
+    tool = {
+        "name": "list_items", "description": "List items",
+        "annotations": {"readOnlyHint": True},
+        "inputSchema": {"type": "object", "properties": {}},
+    }
+
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(404)
+        p = json.loads(request.content)
+        if p["method"] == "initialize":
+            return init_reply(p)
+        if p["method"] == "notifications/initialized":
+            return httpx.Response(202)
+        if p["method"] == "tools/list":
+            return reply(p, {"tools": [tool]})
+        if p["method"] == "tools/call":
+            return httpx.Response(503)
+        return reply(p, {})
+
+    install(monkeypatch, handler)
+    spec = load_spec()
+    findings = http_checks.run_full_http_checks(
+        "https://example.test/mcp",
+        {"BASE-01": spec["BASE-01"], "A-04": spec["A-04"]},
+        transport="http", probe_level="active",
+    )
+    a04 = next(finding for finding in findings if finding.id == "A-04")
+    assert a04.status == Outcome.error
+    assert "could not be evaluated" in a04.details
 
 
 # --- #36 templates + pagination -----------------------------------------
@@ -796,13 +962,14 @@ def test_list_checks_reports_coverage():
     assert result.exit_code == 0, result.output
     data = json.loads(result.stdout)
     assert data["total"] == 29
-    assert data["implemented"] == 23
+    assert data["implemented"] == 24
     missing = {row["id"] for row in data["checks"] if not row["implemented"]}
-    assert missing == {"A-04", "KF-01", "S-01", "SC-01", "SC-02", "X-04"}
+    assert missing == {"KF-01", "S-01", "SC-01", "SC-02", "X-04"}
     automation = {row["id"]: row["automation"] for row in data["checks"]}
     assert {
         check_id for check_id, kind in automation.items() if kind == "manual"
     } == {"KF-01", "SC-01", "SC-02"}
+    assert automation["A-04"] == "partial"
     assert automation["KF-04"] == "automated"
 
 

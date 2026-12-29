@@ -19,6 +19,9 @@
 - L-01 audit-log leakage check for stdio: invokes a read-only tool and
   inspects captured stderr for secrets without writing raw log text or secret
   values into reports; HTTP reports the check as not observable.
+- A-04 per-tool authorization safe subset: unauthenticated invocation of
+  read-only tools via a credential-free HTTP client, reported as partial
+  coverage (full scoped-RBAC and stdio remain out of scope).
 - Manual-review classification for SC-01, SC-02, and KF-01: reports use a
   distinct manual-review reason, and `list-checks` exposes each check's
   `automation` category.

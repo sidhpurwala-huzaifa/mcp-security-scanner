@@ -459,8 +459,12 @@ _CORRELATION_PATTERNS = (
 )
 
 
-def _select_read_only_tool(tools: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+def select_read_only_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return tools explicitly marked read-only that can be called with no args."""
+    selected: list[dict[str, Any]] = []
     for tool in tools or []:
+        if not isinstance(tool, dict):
+            continue
         name = tool.get("name")
         if not isinstance(name, str) or not name:
             continue
@@ -473,8 +477,13 @@ def _select_read_only_tool(tools: list[dict[str, Any]]) -> Optional[dict[str, An
         required = schema.get("required") if isinstance(schema, dict) else None
         if isinstance(required, list) and required:
             continue
-        return tool
-    return None
+        selected.append(tool)
+    return selected
+
+
+def _select_read_only_tool(tools: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    selected = select_read_only_tools(tools)
+    return selected[0] if selected else None
 
 
 def check_audit_log_leakage(

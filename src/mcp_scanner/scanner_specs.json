@@ -290,6 +290,7 @@
       "title": "Per-tool RBAC & scoped authorization",
       "category": "authz",
       "severity": "high",
+      "automation": "partial",
       "applies_to": [
         "remote-http",
         "local-stdio"
