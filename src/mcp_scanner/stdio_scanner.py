@@ -13,7 +13,7 @@ from . import __version__, security_checks
 from .models import Finding, Outcome, Report, Severity
 from .spec import SpecCheck
 
-_ACTIVE_ONLY = frozenset({"X-02", "A-03", "RC-01"})
+_ACTIVE_ONLY = frozenset({"X-02", "A-03", "KF-02", "RC-01"})
 _PASSIVE_SKIPPED = frozenset({"R-01", "R-02", "R-03", "P-03"})
 
 
@@ -420,7 +420,17 @@ def run_checks_stdio(
         )
 
         run_check("X-02", lambda spec: security_checks.check_injection_fuzzing(tools, checked_send_recv, spec))
-        run_check("A-03", lambda spec: security_checks.check_token_passthrough(checked_send_recv, spec))
+        a03 = spec_index.get("A-03")
+        kf02 = spec_index.get("KF-02")
+        if a03:
+            run_check("A-03", lambda spec: security_checks.check_token_passthrough(checked_send_recv, spec))
+            if kf02:
+                primary = next(finding for finding in findings if finding.id == a03.id)
+                findings.append(
+                    security_checks.derive_token_passthrough_finding(primary, kf02)
+                )
+        elif kf02:
+            run_check("KF-02", lambda spec: security_checks.check_token_passthrough(checked_send_recv, spec))
         resource_check(
             "P-03",
             lambda spec: security_checks.check_indirect_prompt_injection(

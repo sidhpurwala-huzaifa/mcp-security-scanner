@@ -9,7 +9,7 @@ from src.mcp_scanner.models import Report
 from src.mcp_scanner.spec import load_spec
 from tests.test_issue18_acceptance import init, install, ok
 
-CHECKS = ['R-01', 'R-02', 'A-03', 'RC-01', 'X-02', 'P-01', 'P-03', 'R-03', 'R-04', 'R-05']
+CHECKS = ['R-01', 'R-02', 'A-03', 'KF-02', 'RC-01', 'X-02', 'P-01', 'P-03', 'R-03', 'R-04', 'R-05']
 
 
 def handler_for(active):

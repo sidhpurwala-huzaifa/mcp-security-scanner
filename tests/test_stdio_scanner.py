@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from src.mcp_scanner.models import Report
+from src.mcp_scanner.models import Outcome, Report
 from src.mcp_scanner.spec import load_spec
 from src.mcp_scanner.stdio_scanner import StdioClient, _is_process_error, get_stdio_health, run_checks_stdio, scan_stdio
 
@@ -265,6 +265,32 @@ class TestRunChecksStdio:
             assert not f.passed
             assert "Cannot complete check" in f.details
 
+    @patch('src.mcp_scanner.stdio_scanner.StdioClient')
+    def test_kf02_shares_a03_probe(self, mock_stdio_client, spec_index):
+        """KF-02 derives from A-03 without a second tools/call."""
+        mock_client = Mock()
+        mock_client.send_recv.side_effect = [
+            {"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {}}},
+            {"jsonrpc": "2.0", "id": 2, "result": {"tools": []}},
+            {"jsonrpc": "2.0", "id": 3, "result": {
+                "content": [{"type": "text", "text": "access_token: sk-abc"}],
+            }},
+        ]
+        mock_client.close.return_value = None
+        mock_stdio_client.return_value = mock_client
+
+        findings = run_checks_stdio(
+            "ignored",
+            {key: spec_index[key] for key in ("BASE-01", "A-03", "KF-02")},
+            probe_level="active",
+        )
+        by_id = {finding.id: finding for finding in findings}
+        assert by_id["A-03"].status == Outcome.failed
+        assert by_id["KF-02"].status == Outcome.failed
+        assert by_id["KF-02"].evidence == {"leaked": True, "derived_from": "A-03"}
+        calls = [call.args[0] for call in mock_client.send_recv.call_args_list]
+        assert calls == ["initialize", "tools/list", "tools/call"]
+
 
 class TestGetStdioHealth:
     """Test the get_stdio_health function."""
@@ -410,12 +436,12 @@ if __name__ == "__main__":
 
         findings = run_checks_stdio(cmd, spec_index)
 
-        # Should have findings for 11 security checks (A-01 skipped for stdio transport)
-        assert len(findings) == 11
+        # Should have findings for 12 security checks (A-01 skipped for stdio transport)
+        assert len(findings) == 12
 
         # Check that we have the expected check IDs (A-01 excluded for stdio)
         check_ids = {f.id for f in findings}
-        expected_ids = {"BASE-01", "X-01", "P-02", "X-03", "R-01", "R-02", "R-03", "X-02", "A-03", "P-03", "RC-01"}
+        expected_ids = {"BASE-01", "X-01", "P-02", "X-03", "R-01", "R-02", "R-03", "X-02", "A-03", "KF-02", "P-03", "RC-01"}
         assert check_ids == expected_ids
 
         # A-01 should be skipped (not applicable to local stdio transport)

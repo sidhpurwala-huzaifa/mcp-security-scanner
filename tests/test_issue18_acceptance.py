@@ -33,7 +33,7 @@ def test_http_error_preserves_server_diagnostic(monkeypatch, status):
     assert 'backend unavailable' in result['errors']['initialize'], result['errors']['initialize']
 
 
-@pytest.mark.parametrize('check', ['R-01', 'R-02', 'A-03'])
+@pytest.mark.parametrize('check', ['R-01', 'R-02', 'A-03', 'KF-02'])
 def test_active_probe_http_failure_is_not_security_pass(monkeypatch, check):
     def handle(request):
         p = json.loads(request.content)

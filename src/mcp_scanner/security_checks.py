@@ -17,7 +17,7 @@ import urllib.parse
 from collections.abc import Callable
 from typing import Any, Dict, List, Optional
 
-from .models import Finding, Severity
+from .models import Finding, Outcome, Severity
 from .spec import SpecCheck
 
 # Transport-level failures emitted by the stdio client. These are not security
@@ -401,6 +401,28 @@ def check_token_passthrough(
     passed = not leaked
     details = json.dumps(leak_attempt)
     return _finding(spec, passed, details, {"leaked": leaked})
+
+
+def derive_token_passthrough_finding(primary: Finding, secondary: SpecCheck) -> Finding:
+    """KF-02: derive the known-failure finding from A-03's probe observation."""
+    if primary.status in (Outcome.error, Outcome.skipped):
+        return Finding(
+            id=secondary.id,
+            title=secondary.title,
+            category=secondary.category,
+            severity=Severity(secondary.severity),
+            status=primary.status,
+            details=primary.details,
+            remediation=secondary.remediation,
+            references=secondary.references,
+            evidence=primary.evidence,
+        )
+    evidence = primary.evidence
+    if isinstance(evidence, dict):
+        evidence = {**evidence, "derived_from": primary.id}
+    return _finding(
+        secondary, primary.status == Outcome.passed, primary.details, evidence,
+    )
 
 
 def check_indirect_prompt_injection(
