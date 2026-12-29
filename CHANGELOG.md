@@ -16,6 +16,9 @@
   credential-free probe without sending an extra request.
 - KF-02 token pass-through exposure check, derived from A-03's active
   upstream-access probe on both HTTP and stdio without a duplicate tool call.
+- Manual-review classification for SC-01, SC-02, and KF-01: reports use a
+  distinct manual-review reason, and `list-checks` exposes each check's
+  `automation` category.
 - Auth token/secret environment variables and file inputs; TLS CA, client
   certificate, proxy, and custom header options for scan/RPC.
 - Pagination support for list methods and `resources/templates/list` for R-04.

@@ -684,6 +684,7 @@
       "title": "Supply chain integrity (signing & pins)",
       "category": "supply-chain",
       "severity": "high",
+      "automation": "manual",
       "applies_to": [
         "local-stdio"
       ],
@@ -713,6 +714,7 @@
       "title": "Gateway/WAF fronting & token lifecycle",
       "category": "supply-chain",
       "severity": "high",
+      "automation": "manual",
       "applies_to": [
         "remote-http"
       ],
@@ -743,6 +745,7 @@
       "title": "Confused deputy detection",
       "category": "known-failures",
       "severity": "critical",
+      "automation": "manual",
       "applies_to": [
         "remote-http",
         "local-stdio"
@@ -905,6 +908,11 @@
       "static",
       "net",
       "arch-review"
+    ],
+    "automation": [
+      "automated",
+      "partial",
+      "manual"
     ]
   },
   "notes": [

@@ -561,6 +561,7 @@ def list_checks_cmd(spec: Optional[str], fmt: str) -> None:
             "title": check.title,
             "severity": check.severity,
             "category": check.category,
+            "automation": check.automation,
             "implemented": check.id in IMPLEMENTED_CHECKS,
         }
         for check in spec_index.values()
@@ -571,13 +572,23 @@ def list_checks_cmd(spec: Optional[str], fmt: str) -> None:
             indent=2,
         ))
         return
-    table = Table(title=f"Scanner checks ({sum(1 for r in rows if r['implemented'])}/{len(rows)} implemented)")
+    manual = sum(1 for r in rows if r["automation"] == "manual")
+    table = Table(
+        title=(
+            f"Scanner checks ({sum(1 for r in rows if r['implemented'])}/{len(rows)} implemented, "
+            f"{manual} manual review)"
+        )
+    )
     table.add_column("ID")
     table.add_column("Severity")
+    table.add_column("Automation")
     table.add_column("Implemented")
     table.add_column("Title")
     for row in rows:
-        table.add_row(row["id"], row["severity"], "yes" if row["implemented"] else "no", row["title"])
+        table.add_row(
+            row["id"], row["severity"], row["automation"],
+            "yes" if row["implemented"] else "no", row["title"],
+        )
     console.print(table)
 
 
@@ -638,4 +649,3 @@ def rpc_cmd(url: str, method: str, params: str, header: tuple[str, ...], transpo
         click.echo(json.dumps(result, indent=2))
     if isinstance(result, dict) and "error" in result:
         sys.exit(2)
-

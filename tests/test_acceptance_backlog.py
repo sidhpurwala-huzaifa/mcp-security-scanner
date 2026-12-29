@@ -339,10 +339,13 @@ def test_scan_stdio_reports_every_declared_check(mock_run):
     report = scan_stdio("ignored", spec)
     by_id = {f.id: f for f in report.findings}
     assert set(by_id) == set(spec)
-    missing = {"A-04", "KF-01", "KF-04", "L-01", "S-01", "SC-01", "SC-02", "X-04"}
+    missing = {"A-04", "KF-04", "L-01", "S-01", "X-04"}
     for check_id in missing:
         assert by_id[check_id].status == Outcome.skipped
         assert "not implemented" in by_id[check_id].details
+    for check_id in ("KF-01", "SC-01", "SC-02"):
+        assert by_id[check_id].status == Outcome.skipped
+        assert "Manual review" in by_id[check_id].details
 
 
 # --- #33 stdio stderr flood ---------------------------------------------
@@ -838,6 +841,7 @@ def test_container_and_oss_files_present():
         assert Path(path).is_file(), path
     readme = Path("README.md").read_text()
     assert "Declared but not yet implemented" in readme
+    assert "Manual-review checks" in readme
     for missing in ("A-04", "X-04", "S-01", "L-01", "SC-01", "SC-02", "KF-01"):
         assert missing in readme
 
