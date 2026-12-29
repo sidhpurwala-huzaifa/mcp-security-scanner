@@ -389,7 +389,9 @@ def test_all_declared_checks_are_reported(monkeypatch):
     assert "HTTP scans cannot observe server logs" in by_id["L-01"].details
     assert by_id["A-04"].status == Outcome.skipped
     assert "probe-level active" in by_id["A-04"].details
-    missing = {"S-01", "X-04"}
+    assert by_id["X-04"].status == Outcome.skipped
+    assert "probe-level active" in by_id["X-04"].details
+    missing = {"S-01"}
     for check_id in missing:
         assert by_id[check_id].status == Outcome.skipped
         assert "not implemented" in by_id[check_id].details
@@ -573,6 +575,132 @@ def test_a04_inconclusive_tool_status_is_error(monkeypatch):
     a04 = next(finding for finding in findings if finding.id == "A-04")
     assert a04.status == Outcome.error
     assert "could not be evaluated" in a04.details
+
+
+def _rate_limit_handler(call_result, seen=None):
+    tool = {
+        "name": "list_items", "description": "List items",
+        "annotations": {"readOnlyHint": True},
+        "inputSchema": {"type": "object", "properties": {}},
+    }
+
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(404)
+        p = json.loads(request.content)
+        if p["method"] == "initialize":
+            return init_reply(p)
+        if p["method"] == "notifications/initialized":
+            return httpx.Response(202)
+        if p["method"] == "tools/list":
+            return reply(p, {"tools": [tool]})
+        if p["method"] == "tools/call":
+            if seen is not None:
+                seen.append(p)
+            return call_result(p)
+        return reply(p, {})
+
+    return handler
+
+
+def test_x04_reports_429_as_limit_observed(monkeypatch):
+    seen = []
+    handler = _rate_limit_handler(
+        lambda p: httpx.Response(429, json={"error": {"message": "slow down"}}), seen,
+    )
+    install(monkeypatch, handler)
+    spec = load_spec()
+    findings = http_checks.run_full_http_checks(
+        "https://example.test/mcp",
+        {"BASE-01": spec["BASE-01"], "X-04": spec["X-04"]},
+        transport="http", probe_level="active",
+    )
+    x04 = next(finding for finding in findings if finding.id == "X-04")
+    assert x04.status == Outcome.passed
+    assert x04.evidence["signals"] == ["http_429"]
+    assert x04.evidence["burst"] == 1
+    assert len(seen) == 1
+
+
+def test_x04_detects_rate_limit_headers_without_429(monkeypatch):
+    handler = _rate_limit_handler(lambda p: httpx.Response(
+        200, headers={"Retry-After": "30"},
+        json={"jsonrpc": "2.0", "id": p["id"], "result": {"content": []}},
+    ))
+    install(monkeypatch, handler)
+    spec = load_spec()
+    findings = http_checks.run_full_http_checks(
+        "https://example.test/mcp",
+        {"BASE-01": spec["BASE-01"], "X-04": spec["X-04"]},
+        transport="http", probe_level="active",
+    )
+    x04 = next(finding for finding in findings if finding.id == "X-04")
+    assert x04.status == Outcome.passed
+    assert x04.evidence["signals"] == ["header:retry-after"]
+
+
+def test_x04_completed_burst_without_limits_is_failure(monkeypatch):
+    seen = []
+    handler = _rate_limit_handler(
+        lambda p: reply(p, {"content": []}), seen,
+    )
+    install(monkeypatch, handler)
+    spec = load_spec()
+    findings = http_checks.run_full_http_checks(
+        "https://example.test/mcp",
+        {"BASE-01": spec["BASE-01"], "X-04": spec["X-04"]},
+        transport="http", probe_level="active",
+    )
+    x04 = next(finding for finding in findings if finding.id == "X-04")
+    assert x04.status == Outcome.failed
+    assert x04.evidence["burst"] == 5
+    assert x04.evidence["limit_observed"] is False
+    assert x04.evidence["all_calls_succeeded"] is True
+    assert len(seen) == 5
+
+
+def test_x04_skips_without_safe_read_only_tool(monkeypatch):
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(404)
+        p = json.loads(request.content)
+        if p["method"] == "initialize":
+            return init_reply(p)
+        if p["method"] == "notifications/initialized":
+            return httpx.Response(202)
+        if p["method"] == "tools/list":
+            return reply(p, {"tools": [{
+                "name": "exec_command", "description": "Execute shell command",
+                "inputSchema": {"type": "object", "properties": {}},
+            }]})
+        if p["method"] == "tools/call":
+            raise AssertionError("unsafe tool was invoked")
+        return reply(p, {})
+
+    install(monkeypatch, handler)
+    spec = load_spec()
+    findings = http_checks.run_full_http_checks(
+        "https://example.test/mcp",
+        {"BASE-01": spec["BASE-01"], "X-04": spec["X-04"]},
+        transport="http", probe_level="active",
+    )
+    x04 = next(finding for finding in findings if finding.id == "X-04")
+    assert x04.status == Outcome.skipped
+    assert "no read-only tools" in x04.details
+
+
+def test_x04_tool_failure_is_error(monkeypatch):
+    handler = _rate_limit_handler(lambda p: httpx.Response(503))
+    install(monkeypatch, handler)
+    spec = load_spec()
+    findings = http_checks.run_full_http_checks(
+        "https://example.test/mcp",
+        {"BASE-01": spec["BASE-01"], "X-04": spec["X-04"]},
+        transport="http", probe_level="active",
+    )
+    x04 = next(finding for finding in findings if finding.id == "X-04")
+    assert x04.status == Outcome.error
+    assert "could not be evaluated" in x04.details
 
 
 # --- #36 templates + pagination -----------------------------------------
@@ -962,14 +1090,15 @@ def test_list_checks_reports_coverage():
     assert result.exit_code == 0, result.output
     data = json.loads(result.stdout)
     assert data["total"] == 29
-    assert data["implemented"] == 24
+    assert data["implemented"] == 25
     missing = {row["id"] for row in data["checks"] if not row["implemented"]}
-    assert missing == {"KF-01", "S-01", "SC-01", "SC-02", "X-04"}
+    assert missing == {"KF-01", "S-01", "SC-01", "SC-02"}
     automation = {row["id"]: row["automation"] for row in data["checks"]}
     assert {
         check_id for check_id, kind in automation.items() if kind == "manual"
     } == {"KF-01", "SC-01", "SC-02"}
     assert automation["A-04"] == "partial"
+    assert automation["X-04"] == "partial"
     assert automation["KF-04"] == "automated"
 
 

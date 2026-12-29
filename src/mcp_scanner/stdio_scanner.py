@@ -13,7 +13,7 @@ from . import __version__, security_checks
 from .models import Finding, Outcome, Report, Severity
 from .spec import SpecCheck, skip_details
 
-_ACTIVE_ONLY = frozenset({"X-02", "A-03", "KF-02", "RC-01", "L-01"})
+_ACTIVE_ONLY = frozenset({"X-02", "A-03", "KF-02", "RC-01", "L-01", "X-04"})
 _PASSIVE_SKIPPED = frozenset({"R-01", "R-02", "R-03", "P-03"})
 
 
@@ -441,6 +441,18 @@ def run_checks_stdio(
             lambda spec: security_checks.check_audit_log_leakage(
                 tools, checked_send_recv, client.stderr_text, spec,
                 known_secrets=known_secrets,
+            ),
+        )
+        run_check(
+            "X-04",
+            lambda spec: security_checks.check_rate_limit_controls(
+                tools,
+                lambda name: (
+                    None,
+                    {},
+                    checked_send_recv("tools/call", {"name": name, "arguments": {}}),
+                ),
+                spec,
             ),
         )
         resource_check(

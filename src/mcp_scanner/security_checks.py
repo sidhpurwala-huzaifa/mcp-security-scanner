@@ -57,18 +57,24 @@ def _finding(
     )
 
 
-def _skipped_finding(spec: SpecCheck, details: str, evidence: Any = None) -> Finding:
+def _unevaluated_finding(
+    spec: SpecCheck, status: Outcome, details: str, evidence: Any = None,
+) -> Finding:
     return Finding(
         id=spec.id,
         title=spec.title,
         category=spec.category,
         severity=Severity(spec.severity),
-        status=Outcome.skipped,
+        status=status,
         details=details,
         remediation=spec.remediation,
         references=spec.references,
         evidence=evidence,
     )
+
+
+def _skipped_finding(spec: SpecCheck, details: str, evidence: Any = None) -> Finding:
+    return _unevaluated_finding(spec, Outcome.skipped, details, evidence)
 
 
 def _ensure_dict_response(resp: Any) -> dict[str, Any]:
@@ -530,6 +536,101 @@ def check_audit_log_leakage(
         "correlation_id_observed": correlation_observed,
     }
     return _finding(spec, passed=not secret_types, details=json.dumps(evidence), evidence=evidence)
+
+
+RATE_LIMIT_BURST = 5
+_RATE_LIMIT_HINTS = (
+    "rate limit", "rate-limit", "too many requests", "429",
+    "quota exceeded", "throttl", "try again later",
+)
+
+
+def rate_limit_signals(
+    status: Optional[int], headers: Optional[dict[str, str]], data: Any,
+) -> list[str]:
+    """Return concrete rate-limit signals from an HTTP or stdio response."""
+    signals: list[str] = []
+    if status == 429:
+        signals.append("http_429")
+    for name in headers or {}:
+        lower = str(name).lower()
+        if lower == "retry-after" or lower.startswith(("ratelimit", "x-ratelimit")):
+            signals.append(f"header:{lower}")
+    if isinstance(data, dict):
+        error = data.get("error")
+        result = data.get("result")
+        parts: list[str] = []
+        if error is not None:
+            parts.append(json.dumps(error))
+        if isinstance(result, dict) and result.get("isError") is True:
+            parts.append(json.dumps(result))
+        text = " ".join(parts).lower()
+        if any(hint in text for hint in _RATE_LIMIT_HINTS):
+            signals.append("response_hint")
+    return list(dict.fromkeys(signals))
+
+
+def _rate_limit_observation_ok(status: Optional[int], data: Any) -> bool:
+    if status is not None and not 200 <= status < 300:
+        return False
+    if isinstance(data, dict):
+        if data.get("error") is not None:
+            return False
+        result = data.get("result")
+        if isinstance(result, dict) and result.get("isError") is True:
+            return False
+    return True
+
+
+def check_rate_limit_controls(
+    tools: list[dict[str, Any]],
+    call_tool: Callable[[str], tuple[Optional[int], dict[str, str], Any]],
+    spec: SpecCheck,
+    burst: int = RATE_LIMIT_BURST,
+) -> Finding:
+    """X-04: bounded active burst against a read-only tool."""
+    safe_tools = select_read_only_tools(tools)
+    if not safe_tools:
+        return _skipped_finding(
+            spec,
+            "Skipped: no read-only tools with no required arguments are available "
+            "for the rate-limit burst",
+        )
+    name = safe_tools[0]["name"]
+    signals: list[str] = []
+    statuses: list[Optional[int]] = []
+    all_ok = True
+    for _ in range(max(1, burst)):
+        status, headers, data = call_tool(name)
+        statuses.append(status)
+        found = rate_limit_signals(status, headers, data)
+        signals.extend(found)
+        if found:
+            break
+        if not _rate_limit_observation_ok(status, data):
+            all_ok = False
+    unique_signals = list(dict.fromkeys(signals))
+    evidence = {
+        "tool": name,
+        "burst": len(statuses),
+        "statuses": statuses,
+        "signals": unique_signals,
+        "limit_observed": bool(unique_signals),
+        "all_calls_succeeded": all_ok,
+        "coverage": "partial",
+    }
+    details = json.dumps(evidence)
+    if unique_signals:
+        return _finding(spec, passed=True, details=details, evidence=evidence)
+    if all_ok:
+        return _finding(
+            spec, passed=False, details=details, evidence=evidence, confidence="low",
+        )
+    return _unevaluated_finding(
+        spec, Outcome.error,
+        f"Rate-limit burst could not be evaluated for all calls: {details}",
+        evidence=evidence,
+    )
 
 
 def check_indirect_prompt_injection(
