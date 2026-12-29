@@ -291,6 +291,162 @@ class TestRunChecksStdio:
         calls = [call.args[0] for call in mock_client.send_recv.call_args_list]
         assert calls == ["initialize", "tools/list", "tools/call"]
 
+    @patch('src.mcp_scanner.stdio_scanner.StdioClient')
+    def test_l01_flags_secret_in_stderr_without_echoing_it(self, mock_stdio_client, spec_index):
+        """L-01 fails on a logged secret without copying it into the report."""
+        mock_client = Mock()
+        mock_client.send_recv.side_effect = [
+            {"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {}}},
+            {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{
+                "name": "list_items",
+                "description": "List items",
+                "annotations": {"readOnlyHint": True},
+                "inputSchema": {"type": "object", "properties": {}},
+            }]}},
+            {"jsonrpc": "2.0", "id": 3, "result": {"content": []}},
+        ]
+        secret = "sk-live-1234567890"
+        mock_client.stderr_text.return_value = f"request_id=req-1 access_token: {secret}"
+        mock_client.close.return_value = None
+        mock_stdio_client.return_value = mock_client
+
+        findings = run_checks_stdio(
+            "ignored",
+            {key: spec_index[key] for key in ("BASE-01", "L-01")},
+            probe_level="active",
+            known_secrets=[secret],
+        )
+        l01 = next(finding for finding in findings if finding.id == "L-01")
+        assert l01.status == Outcome.failed
+        assert l01.evidence["tool"] == "list_items"
+        assert "configured_secret" in l01.evidence["secret_types"]
+        assert "api_key" in l01.evidence["secret_types"]
+        assert secret not in l01.details
+        assert secret not in json.dumps(l01.evidence)
+
+    @patch('src.mcp_scanner.stdio_scanner.StdioClient')
+    def test_l01_passes_clean_logs_with_correlation_id(self, mock_stdio_client, spec_index):
+        mock_client = Mock()
+        mock_client.send_recv.side_effect = [
+            {"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {}}},
+            {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{
+                "name": "list_items",
+                "description": "List items",
+                "annotations": {"readOnlyHint": True},
+                "inputSchema": {"type": "object", "properties": {}},
+            }]}},
+            {"jsonrpc": "2.0", "id": 3, "result": {"content": []}},
+        ]
+        mock_client.stderr_text.return_value = "request_id=req-1 action_id=act-42 processed list_items"
+        mock_client.close.return_value = None
+        mock_stdio_client.return_value = mock_client
+
+        findings = run_checks_stdio(
+            "ignored",
+            {key: spec_index[key] for key in ("BASE-01", "L-01")},
+            probe_level="active",
+        )
+        l01 = next(finding for finding in findings if finding.id == "L-01")
+        assert l01.status == Outcome.passed
+        assert l01.evidence["correlation_id_observed"] is True
+        assert l01.evidence["secret_types"] == []
+
+    @patch('src.mcp_scanner.stdio_scanner.StdioClient')
+    def test_l01_skips_without_safe_read_only_tool(self, mock_stdio_client, spec_index):
+        mock_client = Mock()
+        mock_client.send_recv.side_effect = [
+            {"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {}}},
+            {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{
+                "name": "exec_command",
+                "description": "Execute shell command",
+                "inputSchema": {"type": "object", "properties": {"command": {"type": "string"}}},
+            }]}},
+        ]
+        mock_client.close.return_value = None
+        mock_stdio_client.return_value = mock_client
+
+        findings = run_checks_stdio(
+            "ignored",
+            {key: spec_index[key] for key in ("BASE-01", "L-01")},
+            probe_level="active",
+        )
+        l01 = next(finding for finding in findings if finding.id == "L-01")
+        assert l01.status == Outcome.skipped
+        assert "readOnlyHint" in l01.details
+        calls = [call.args[0] for call in mock_client.send_recv.call_args_list]
+        assert calls == ["initialize", "tools/list"]
+
+    @patch('src.mcp_scanner.stdio_scanner.StdioClient')
+    def test_l01_skips_when_stderr_is_empty(self, mock_stdio_client, spec_index):
+        mock_client = Mock()
+        mock_client.send_recv.side_effect = [
+            {"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {}}},
+            {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{
+                "name": "list_items",
+                "description": "List items",
+                "annotations": {"readOnlyHint": True},
+                "inputSchema": {"type": "object", "properties": {}},
+            }]}},
+            {"jsonrpc": "2.0", "id": 3, "result": {"content": []}},
+        ]
+        mock_client.stderr_text.return_value = ""
+        mock_client.close.return_value = None
+        mock_stdio_client.return_value = mock_client
+
+        findings = run_checks_stdio(
+            "ignored",
+            {key: spec_index[key] for key in ("BASE-01", "L-01")},
+            probe_level="active",
+        )
+        l01 = next(finding for finding in findings if finding.id == "L-01")
+        assert l01.status == Outcome.skipped
+        assert "no stderr output" in l01.details
+
+    @patch('src.mcp_scanner.stdio_scanner.StdioClient')
+    def test_l01_requires_active_probe(self, mock_stdio_client, spec_index):
+        mock_client = Mock()
+        mock_client.send_recv.side_effect = [
+            {"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {}}},
+            {"jsonrpc": "2.0", "id": 2, "result": {"tools": []}},
+        ]
+        mock_client.close.return_value = None
+        mock_stdio_client.return_value = mock_client
+
+        findings = run_checks_stdio(
+            "ignored",
+            {key: spec_index[key] for key in ("BASE-01", "L-01")},
+            probe_level="safe",
+        )
+        l01 = next(finding for finding in findings if finding.id == "L-01")
+        assert l01.status == Outcome.skipped
+        assert "probe-level active" in l01.details
+        calls = [call.args[0] for call in mock_client.send_recv.call_args_list]
+        assert calls == ["initialize", "tools/list"]
+
+    @patch('src.mcp_scanner.stdio_scanner.StdioClient')
+    def test_l01_tool_transport_failure_is_error(self, mock_stdio_client, spec_index):
+        mock_client = Mock()
+        mock_client.send_recv.side_effect = [
+            {"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {}}},
+            {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{
+                "name": "list_items",
+                "description": "List items",
+                "annotations": {"readOnlyHint": True},
+                "inputSchema": {"type": "object", "properties": {}},
+            }]}},
+            {"error": "process_died", "exit_code": 1},
+        ]
+        mock_client.close.return_value = None
+        mock_stdio_client.return_value = mock_client
+
+        findings = run_checks_stdio(
+            "ignored",
+            {key: spec_index[key] for key in ("BASE-01", "L-01")},
+            probe_level="active",
+        )
+        l01 = next(finding for finding in findings if finding.id == "L-01")
+        assert l01.status == Outcome.error
+
 
 class TestGetStdioHealth:
     """Test the get_stdio_health function."""
@@ -436,12 +592,12 @@ if __name__ == "__main__":
 
         findings = run_checks_stdio(cmd, spec_index)
 
-        # Should have findings for 12 security checks (A-01 skipped for stdio transport)
-        assert len(findings) == 12
+        # Should have findings for 13 security checks (A-01 skipped for stdio transport)
+        assert len(findings) == 13
 
         # Check that we have the expected check IDs (A-01 excluded for stdio)
         check_ids = {f.id for f in findings}
-        expected_ids = {"BASE-01", "X-01", "P-02", "X-03", "R-01", "R-02", "R-03", "X-02", "A-03", "KF-02", "P-03", "RC-01"}
+        expected_ids = {"BASE-01", "X-01", "P-02", "X-03", "R-01", "R-02", "R-03", "X-02", "A-03", "KF-02", "L-01", "P-03", "RC-01"}
         assert check_ids == expected_ids
 
         # A-01 should be skipped (not applicable to local stdio transport)

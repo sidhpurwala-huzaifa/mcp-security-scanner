@@ -13,7 +13,7 @@ from . import __version__, security_checks
 from .models import Finding, Outcome, Report, Severity
 from .spec import SpecCheck, skip_details
 
-_ACTIVE_ONLY = frozenset({"X-02", "A-03", "KF-02", "RC-01"})
+_ACTIVE_ONLY = frozenset({"X-02", "A-03", "KF-02", "RC-01", "L-01"})
 _PASSIVE_SKIPPED = frozenset({"R-01", "R-02", "R-03", "P-03"})
 
 
@@ -115,6 +115,10 @@ class StdioClient:
             except Exception:
                 return ""
         return ""
+
+    def stderr_text(self) -> str:
+        """Return the currently captured server stderr."""
+        return self._stderr_text()
 
     def _send(self, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         if self.proc.poll() is not None:
@@ -274,6 +278,7 @@ def run_checks_stdio(
     max_probes: int = 500,
     throttle: float = 0.0,
     probe_log: Optional[List[Dict[str, Any]]] = None,
+    known_secrets: Optional[List[str]] = None,
 ) -> list[Finding]:
     if probe_level not in ("passive", "safe", "active"):
         raise ValueError(f"Unsupported probe level: {probe_level}")
@@ -431,6 +436,13 @@ def run_checks_stdio(
                 )
         elif kf02:
             run_check("KF-02", lambda spec: security_checks.check_token_passthrough(checked_send_recv, spec))
+        run_check(
+            "L-01",
+            lambda spec: security_checks.check_audit_log_leakage(
+                tools, checked_send_recv, client.stderr_text, spec,
+                known_secrets=known_secrets,
+            ),
+        )
         resource_check(
             "P-03",
             lambda spec: security_checks.check_indirect_prompt_injection(
@@ -504,6 +516,7 @@ def scan_stdio(
     max_probes: int = 500,
     throttle: float = 0.0,
     probe_log: Optional[List[Dict[str, Any]]] = None,
+    known_secrets: Optional[List[str]] = None,
     started_at: Any = None,
     spec_version: Optional[str] = None,
     spec_sha256: Optional[str] = None,
@@ -511,6 +524,7 @@ def scan_stdio(
     findings = run_checks_stdio(
         cmd, spec_index, timeout=timeout, probe_level=probe_level,
         max_probes=max_probes, throttle=throttle, probe_log=probe_log,
+        known_secrets=known_secrets,
     )
     # Reports must be explicit about declared-but-unimplemented checks.
     emitted = {f.id for f in findings}

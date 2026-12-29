@@ -385,13 +385,28 @@ def test_all_declared_checks_are_reported(monkeypatch):
     # KF-02 shares A-03's active probe, so it is skipped at the safe default.
     assert by_id["KF-02"].status == Outcome.skipped
     assert "probe-level active" in by_id["KF-02"].details
-    missing = {"A-04", "L-01", "S-01", "X-04"}
+    assert by_id["L-01"].status == Outcome.skipped
+    assert "HTTP scans cannot observe server logs" in by_id["L-01"].details
+    missing = {"A-04", "S-01", "X-04"}
     for check_id in missing:
         assert by_id[check_id].status == Outcome.skipped
         assert "not implemented" in by_id[check_id].details
     for check_id in ("KF-01", "SC-01", "SC-02"):
         assert by_id[check_id].status == Outcome.skipped
         assert "Manual review" in by_id[check_id].details
+
+
+def test_l01_is_skipped_for_http_scans(monkeypatch):
+    install(monkeypatch, base_handler)
+    spec = load_spec()
+    findings = http_checks.run_full_http_checks(
+        "https://example.test/mcp",
+        {"BASE-01": spec["BASE-01"], "L-01": spec["L-01"]},
+        transport="http",
+    )
+    l01 = next(finding for finding in findings if finding.id == "L-01")
+    assert l01.status == Outcome.skipped
+    assert "HTTP scans cannot observe server logs" in l01.details
 
 
 # --- #36 templates + pagination -----------------------------------------
@@ -781,9 +796,9 @@ def test_list_checks_reports_coverage():
     assert result.exit_code == 0, result.output
     data = json.loads(result.stdout)
     assert data["total"] == 29
-    assert data["implemented"] == 22
+    assert data["implemented"] == 23
     missing = {row["id"] for row in data["checks"] if not row["implemented"]}
-    assert missing == {"A-04", "KF-01", "L-01", "S-01", "SC-01", "SC-02", "X-04"}
+    assert missing == {"A-04", "KF-01", "S-01", "SC-01", "SC-02", "X-04"}
     automation = {row["id"]: row["automation"] for row in data["checks"]}
     assert {
         check_id for check_id, kind in automation.items() if kind == "manual"

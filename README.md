@@ -394,15 +394,18 @@ The default spec declares 29 checks. The HTTP scan path implements these 22:
 `KF-04`, `X-01`, `X-02`, `X-03`, `P-01`, `P-02`, `P-03`, `R-01`, `R-02`,
 `R-03`, `R-04`, `R-05`, `RC-01`.
 
-The stdio scan path implements these 12:
+The stdio scan path implements these 13:
 
-`BASE-01`, `A-03`, `KF-02`, `P-02`, `P-03`, `R-01`, `R-02`, `R-03`, `RC-01`,
-`X-01`, `X-02`, `X-03`.
+`BASE-01`, `A-03`, `KF-02`, `L-01`, `P-02`, `P-03`, `R-01`, `R-02`, `R-03`,
+`RC-01`, `X-01`, `X-02`, `X-03`.
+
+L-01 is implemented for stdio only; HTTP scans report it as skipped because
+server logs are not observable remotely.
 
 Declared but not yet implemented on any transport (reported as `skipped`, never
 as passes):
 
-`A-04`, `X-04`, `S-01`, `L-01`.
+`A-04`, `X-04`, `S-01`.
 
 Manual-review checks (not automatable; reported as `skipped` with a distinct
 manual-review reason):
