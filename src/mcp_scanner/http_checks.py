@@ -785,7 +785,107 @@ def run_full_http_checks(
                 return []
             return items
 
-        tools = enumerate_items("tools", ("RC-01", "X-01", "X-02", "X-03", "P-02", "P-03"))
+        tools = enumerate_items(
+            "tools", ("A-04", "RC-01", "X-01", "X-02", "X-03", "P-02", "P-03")
+        )
+
+        # A-04: per-tool RBAC (safe subset). Probe read-only tools with no
+        # credentials and verify that invocation is refused. Full scoped
+        # RBAC needs a second credential and is out of scope here.
+        a04 = spec_index.get("A-04")
+        if a04:
+            if not probes.active:
+                findings.append(
+                    _unevaluated(
+                        a04, Outcome.skipped,
+                        "Skipped: tool invocation probe requires --probe-level active "
+                        "(with --i-have-authorization)",
+                    )
+                )
+            elif session.transport == "sse":
+                findings.append(
+                    _unevaluated(
+                        a04, Outcome.skipped,
+                        "Skipped: A-04 anonymous tool invocation is not evaluated "
+                        "for legacy SSE transport",
+                    )
+                )
+            else:
+                safe_tools = security_checks.select_read_only_tools(tools)
+                if not safe_tools:
+                    findings.append(
+                        _unevaluated(
+                            a04, Outcome.skipped,
+                            "Skipped: no read-only tools with no required arguments "
+                            "are available to probe",
+                        )
+                    )
+                else:
+                    evidence: Dict[str, Any] = {
+                        "mode": "unauthenticated",
+                        "coverage": "partial",
+                        "tools_probed": [tool["name"] for tool in safe_tools],
+                        "protected_tools": [],
+                        "accessible_tools": [],
+                        "inconclusive_tools": [],
+                    }
+                    try:
+                        anon_headers = _unauth_headers(headers)
+                        with _make_client(
+                            anon_headers, timeout, client_kwargs, follow_redirects=False
+                        ) as anon:
+                            _set_mcp_http_headers(anon)
+                            for index, tool in enumerate(safe_tools):
+                                name = tool["name"]
+                                payload = {
+                                    "jsonrpc": "2.0",
+                                    "id": 400 + index,
+                                    "method": "tools/call",
+                                    "params": {"name": name, "arguments": {}},
+                                }
+                                probes.take(
+                                    "tools/call", payload,
+                                    check=a04.id, unauthenticated=True,
+                                )
+                                with anon.stream("POST", msg_url_cache, json=payload) as response:
+                                    status = response.status_code
+                                if status in (401, 403):
+                                    evidence["protected_tools"].append(name)
+                                elif 200 <= status < 300:
+                                    evidence["accessible_tools"].append(name)
+                                else:
+                                    evidence["inconclusive_tools"].append(
+                                        {"tool": name, "status": status}
+                                    )
+                    except Exception as exc:  # noqa: BLE001
+                        findings.append(
+                            _unevaluated(
+                                a04, Outcome.error,
+                                _diagnostic(f"{type(exc).__name__}: {exc}", headers),
+                            )
+                        )
+                    else:
+                        details = json.dumps(evidence)
+                        if evidence["accessible_tools"]:
+                            findings.append(
+                                _finding(
+                                    a04, passed=False, details=details, evidence=evidence,
+                                )
+                            )
+                        elif evidence["inconclusive_tools"]:
+                            findings.append(
+                                _unevaluated(
+                                    a04, Outcome.error,
+                                    f"A-04 probe could not be evaluated for all tools: {details}",
+                                    evidence=evidence,
+                                )
+                            )
+                        else:
+                            findings.append(
+                                _finding(
+                                    a04, passed=True, details=details, evidence=evidence,
+                                )
+                            )
 
         # RC-01: Remote access control exposure (active)
         rc01 = spec_index.get("RC-01")

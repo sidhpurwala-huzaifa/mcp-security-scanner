@@ -388,11 +388,11 @@ contribution guidance.
 
 ## Check coverage
 
-The default spec declares 29 checks. The HTTP scan path implements these 22:
+The default spec declares 29 checks. The HTTP scan path implements these 23:
 
-`BASE-01`, `A-01`, `A-02`, `A-03`, `T-01`, `T-02`, `T-03`, `KF-02`, `KF-03`,
-`KF-04`, `X-01`, `X-02`, `X-03`, `P-01`, `P-02`, `P-03`, `R-01`, `R-02`,
-`R-03`, `R-04`, `R-05`, `RC-01`.
+`BASE-01`, `A-01`, `A-02`, `A-03`, `A-04`, `T-01`, `T-02`, `T-03`, `KF-02`,
+`KF-03`, `KF-04`, `X-01`, `X-02`, `X-03`, `P-01`, `P-02`, `P-03`, `R-01`,
+`R-02`, `R-03`, `R-04`, `R-05`, `RC-01`.
 
 The stdio scan path implements these 13:
 
@@ -402,10 +402,14 @@ The stdio scan path implements these 13:
 L-01 is implemented for stdio only; HTTP scans report it as skipped because
 server logs are not observable remotely.
 
+A-04 is implemented for streamable HTTP only and currently covers the
+unauthenticated-invocation subset, reporting partial coverage in its evidence;
+full scoped-RBAC testing and stdio are not covered.
+
 Declared but not yet implemented on any transport (reported as `skipped`, never
 as passes):
 
-`A-04`, `X-04`, `S-01`.
+`X-04`, `S-01`.
 
 Manual-review checks (not automatable; reported as `skipped` with a distinct
 manual-review reason):
