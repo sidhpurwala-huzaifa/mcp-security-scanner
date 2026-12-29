@@ -566,7 +566,7 @@ def run_full_http_checks(
             base = spec_index.get("BASE-01") or load_spec()["BASE-01"]
             findings.append(_unevaluated(base, Outcome.error, reason))
             dependent_ids = {
-                "A-01", "A-03", "T-03", "RC-01", "X-01", "X-02", "X-03",
+                "A-01", "KF-04", "A-03", "T-03", "RC-01", "X-01", "X-02", "X-03",
                 "P-01", "P-02", "P-03", "R-01", "R-02", "R-03", "R-04", "R-05",
             }
             for key, check in spec_index.items():
@@ -575,42 +575,79 @@ def run_full_http_checks(
             _append_unimplemented(findings, spec_index)
             return findings
 
-        # A-01: unauthenticated access, using a separate credential-free client.
+        # A-01/KF-04: unauthenticated access, using a separate credential-free
+        # client. KF-04 is the known-failure framing of A-01's exposure, so it
+        # reuses the same probe instead of issuing a duplicate request.
         a01 = spec_index.get("A-01")
-        if a01:
+        kf04 = spec_index.get("KF-04")
+        auth_checks = [check for check in (a01, kf04) if check is not None]
+        if auth_checks:
+            probe_check = a01 or kf04
+            assert probe_check is not None
             if probes.passive:
-                findings.append(
-                    _unevaluated(a01, Outcome.skipped, "Skipped: authentication probe disabled at probe level passive")
-                )
+                for check in auth_checks:
+                    findings.append(
+                        _unevaluated(
+                            check, Outcome.skipped,
+                            "Skipped: authentication probe disabled at probe level passive",
+                        )
+                    )
             else:
-                with probe_boundary(a01):
+                with probe_boundary(probe_check):
                     try:
                         anon_headers = _unauth_headers(headers)
                         with _make_client(anon_headers, timeout, client_kwargs, follow_redirects=False) as anon:
                             _set_mcp_http_headers(anon)
                             if session.transport == "sse":
-                                probes.take("GET", {}, check="A-01", unauthenticated=True)
+                                probed_method = "GET"
+                                probes.take(
+                                    probed_method, {},
+                                    check=probe_check.id, unauthenticated=True,
+                                )
                                 with anon.stream(
                                     "GET", session.sse_url,
                                     headers={"Accept": "text/event-stream"},
                                 ) as response:
                                     status = response.status_code
                             else:
-                                payload = {"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}}
-                                probes.take("tools/list", payload, check="A-01", unauthenticated=True)
+                                probed_method = "tools/list"
+                                payload = {"jsonrpc": "2.0", "id": 3, "method": probed_method, "params": {}}
+                                probes.take(
+                                    probed_method, payload,
+                                    check=probe_check.id, unauthenticated=True,
+                                )
                                 with anon.stream("POST", msg_url_cache, json=payload) as response:
                                     status = response.status_code
                         if status not in (401, 403) and not 200 <= status < 300:
                             raise RuntimeError(f"HTTP {status}; authentication probe could not be evaluated")
-                        findings.append(
-                            _finding(
-                                a01, passed=status in (401, 403),
-                                details=f"status={status}",
-                                evidence={"status": status, "used_credentials": False},
+                        passed = status in (401, 403)
+                        if a01:
+                            findings.append(
+                                _finding(
+                                    a01, passed=passed,
+                                    details=f"status={status}",
+                                    evidence={"status": status, "used_credentials": False},
+                                )
                             )
-                        )
+                        if kf04:
+                            probe_evidence: Dict[str, Any] = {
+                                "status": status,
+                                "used_credentials": False,
+                                "methods_probed": [probed_method],
+                            }
+                            if a01:
+                                probe_evidence["derived_from"] = "A-01"
+                            findings.append(
+                                _finding(
+                                    kf04, passed=passed,
+                                    details=f"status={status}; methods_probed={probed_method}",
+                                    evidence=probe_evidence,
+                                )
+                            )
                     except Exception as exc:  # noqa: BLE001
-                        findings.append(_unevaluated(a01, Outcome.error, _diagnostic(f"{type(exc).__name__}: {exc}", headers)))
+                        message = _diagnostic(f"{type(exc).__name__}: {exc}", headers)
+                        for check in auth_checks:
+                            findings.append(_unevaluated(check, Outcome.error, message))
 
         # T-03: Session identifier handling (best-effort)
         t03 = spec_index.get("T-03")

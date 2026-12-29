@@ -12,6 +12,8 @@
 - Report metadata (`scanner_version`, `spec_version`, `spec_sha256`,
   `transport`, `duration_ms`, `probes`, `baseline`) and a report JSON Schema.
 - Structured per-finding `evidence` where available.
+- KF-04 unauthenticated remote server check, derived from A-01's
+  credential-free probe without sending an extra request.
 - Auth token/secret environment variables and file inputs; TLS CA, client
   certificate, proxy, and custom header options for scan/RPC.
 - Pagination support for list methods and `resources/templates/list` for R-04.

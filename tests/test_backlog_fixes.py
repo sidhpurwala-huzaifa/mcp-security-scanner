@@ -104,6 +104,114 @@ def test_a01_probe_does_not_send_credentials(monkeypatch):
     assert all("authorization" not in r.headers for r in probe_requests)
 
 
+# --- KF-04 unauthenticated remote server (reuses A-01 probe) ------------
+
+def test_kf04_passes_when_unauthenticated_access_is_rejected(monkeypatch):
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if request.method == "GET":
+            return httpx.Response(404)
+        p = json.loads(request.content)
+        if p["method"] == "initialize":
+            if request.headers.get("authorization") != "Bearer secret-token":
+                return httpx.Response(401)
+            return init_reply(p)
+        if p["method"] == "notifications/initialized":
+            return httpx.Response(202)
+        if p["method"] == "tools/list":
+            if request.headers.get("authorization") != "Bearer secret-token":
+                return httpx.Response(401)
+            return reply(p, {"tools": []})
+        return httpx.Response(404)
+
+    install(monkeypatch, handler)
+    spec = load_spec()
+    findings = http_checks.run_full_http_checks(
+        "https://example.test/mcp",
+        {"BASE-01": spec["BASE-01"], "A-01": spec["A-01"], "KF-04": spec["KF-04"]},
+        headers={"Authorization": "Bearer secret-token"}, transport="http",
+    )
+    by_id = {f.id: f for f in findings}
+    assert by_id["A-01"].status == Outcome.passed
+    assert by_id["KF-04"].status == Outcome.passed
+    assert by_id["KF-04"].evidence == {
+        "status": 401,
+        "used_credentials": False,
+        "methods_probed": ["tools/list"],
+        "derived_from": "A-01",
+    }
+    probe_requests = [
+        r for r in seen
+        if r.method == "POST" and json.loads(r.content).get("id") == 3
+    ]
+    assert len(probe_requests) == 1
+    assert all("authorization" not in r.headers for r in probe_requests)
+
+
+def test_kf04_fails_without_a01_declared(monkeypatch):
+    install(monkeypatch, base_handler)
+    spec = load_spec()
+    findings = http_checks.run_full_http_checks(
+        "https://example.test/mcp", {"KF-04": spec["KF-04"]}, transport="http",
+    )
+    by_id = {f.id: f for f in findings}
+    assert by_id["KF-04"].status == Outcome.failed
+    assert "methods_probed=tools/list" in by_id["KF-04"].details
+    assert by_id["KF-04"].evidence["used_credentials"] is False
+    assert "derived_from" not in by_id["KF-04"].evidence
+
+
+def test_kf04_transport_failure_is_error(monkeypatch):
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(404)
+        p = json.loads(request.content)
+        if p["method"] == "initialize":
+            return init_reply(p)
+        if p["method"] == "notifications/initialized":
+            return httpx.Response(202)
+        if p["method"] == "tools/list" and p.get("id") == 3:
+            return httpx.Response(503)
+        if p["method"] == "tools/list":
+            return reply(p, {"tools": []})
+        return reply(p, {})
+
+    install(monkeypatch, handler)
+    spec = load_spec()
+    findings = http_checks.run_full_http_checks(
+        "https://example.test/mcp", {"KF-04": spec["KF-04"]}, transport="http",
+    )
+    by_id = {f.id: f for f in findings}
+    assert by_id["KF-04"].status == Outcome.error
+    assert "HTTP 503" in by_id["KF-04"].details
+
+
+def test_kf04_is_skipped_in_passive_mode(monkeypatch):
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return base_handler(request)
+
+    install(monkeypatch, handler)
+    spec = load_spec()
+    findings = http_checks.run_full_http_checks(
+        "https://example.test/mcp",
+        {"BASE-01": spec["BASE-01"], "A-01": spec["A-01"], "KF-04": spec["KF-04"]},
+        transport="http", probe_level="passive", max_probes=0,
+    )
+    by_id = {f.id: f for f in findings}
+    for check_id in ("A-01", "KF-04"):
+        assert by_id[check_id].status == Outcome.skipped
+        assert "passive" in by_id[check_id].details
+    assert not [
+        r for r in seen
+        if r.method == "POST" and json.loads(r.content).get("id") == 3
+    ]
+
+
 # --- #28 --session-id preserved -----------------------------------------
 
 def test_presupplied_session_id_is_not_dropped():
@@ -272,7 +380,9 @@ def test_all_declared_checks_are_reported(monkeypatch):
     findings = http_checks.run_full_http_checks("https://example.test/mcp", spec, transport="http")
     by_id = {f.id: f for f in findings}
     assert set(by_id) == set(spec)
-    missing = {"A-04", "KF-01", "KF-02", "KF-04", "L-01", "S-01", "SC-01", "SC-02", "X-04"}
+    # KF-04 is derived from A-01's credential-free probe.
+    assert by_id["KF-04"].status == Outcome.failed
+    missing = {"A-04", "KF-01", "KF-02", "L-01", "S-01", "SC-01", "SC-02", "X-04"}
     for check_id in missing:
         assert by_id[check_id].status == Outcome.skipped
         assert "not implemented" in by_id[check_id].details
@@ -618,9 +728,9 @@ def test_list_checks_reports_coverage():
     assert result.exit_code == 0, result.output
     data = json.loads(result.stdout)
     assert data["total"] == 29
-    assert data["implemented"] == 20
+    assert data["implemented"] == 21
     missing = {row["id"] for row in data["checks"] if not row["implemented"]}
-    assert missing == {"A-04", "KF-01", "KF-02", "KF-04", "L-01", "S-01", "SC-01", "SC-02", "X-04"}
+    assert missing == {"A-04", "KF-01", "KF-02", "L-01", "S-01", "SC-01", "SC-02", "X-04"}
 
 
 # --- #43 spec validation / packaging ------------------------------------
