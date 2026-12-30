@@ -329,7 +329,7 @@ def test_scan_stdio_reports_every_declared_check(mock_run):
     spec = load_spec()
     implemented_stdio = [
         "BASE-01", "X-01", "P-02", "X-03", "R-01", "R-02", "R-03",
-        "X-02", "A-03", "KF-02", "L-01", "X-04", "P-03", "RC-01",
+        "X-02", "A-03", "KF-02", "L-01", "S-01", "X-04", "P-03", "RC-01",
     ]
     mock_run.return_value = [
         Finding(id=spec[key].id, title=spec[key].title, category=spec[key].category,
@@ -339,7 +339,7 @@ def test_scan_stdio_reports_every_declared_check(mock_run):
     report = scan_stdio("ignored", spec)
     by_id = {f.id: f for f in report.findings}
     assert set(by_id) == set(spec)
-    missing = {"A-04", "KF-04", "S-01"}
+    missing = {"A-04", "KF-04"}
     for check_id in missing:
         assert by_id[check_id].status == Outcome.skipped
         assert "not implemented" in by_id[check_id].details

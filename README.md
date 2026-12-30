@@ -388,16 +388,16 @@ contribution guidance.
 
 ## Check coverage
 
-The default spec declares 29 checks. The HTTP scan path implements these 24:
+The default spec declares 29 checks. The HTTP scan path implements these 25:
 
 `BASE-01`, `A-01`, `A-02`, `A-03`, `A-04`, `T-01`, `T-02`, `T-03`, `KF-02`,
-`KF-03`, `KF-04`, `X-01`, `X-02`, `X-03`, `X-04`, `P-01`, `P-02`, `P-03`,
-`R-01`, `R-02`, `R-03`, `R-04`, `R-05`, `RC-01`.
+`KF-03`, `KF-04`, `S-01`, `X-01`, `X-02`, `X-03`, `X-04`, `P-01`, `P-02`,
+`P-03`, `R-01`, `R-02`, `R-03`, `R-04`, `R-05`, `RC-01`.
 
-The stdio scan path implements these 14:
+The stdio scan path implements these 15:
 
 `BASE-01`, `A-03`, `KF-02`, `L-01`, `P-02`, `P-03`, `R-01`, `R-02`, `R-03`,
-`RC-01`, `X-01`, `X-02`, `X-03`, `X-04`.
+`RC-01`, `S-01`, `X-01`, `X-02`, `X-03`, `X-04`.
 
 L-01 is implemented for stdio only; HTTP scans report it as skipped because
 server logs are not observable remotely.
@@ -409,10 +409,14 @@ full scoped-RBAC testing and stdio are not covered.
 X-04 uses a bounded active burst against a single read-only tool; its result is
 heuristic and reported with partial coverage.
 
+S-01 currently performs phase-1 sampling-capability detection only and always
+reports the HIL, rate-limit, and model-selection controls as unevaluated; those
+controls require manual or interactive review.
+
 Declared but not yet implemented on any transport (reported as `skipped`, never
 as passes):
 
-`S-01`.
+None.
 
 Manual-review checks (not automatable; reported as `skipped` with a distinct
 manual-review reason):

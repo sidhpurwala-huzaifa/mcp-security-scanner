@@ -584,6 +584,7 @@ def run_full_http_checks(
             dependent_ids = {
                 "A-01", "KF-04", "A-03", "KF-02", "T-03", "RC-01", "X-01", "X-02", "X-03",
                 "P-01", "P-02", "P-03", "R-01", "R-02", "R-03", "R-04", "R-05",
+                "S-01",
             }
             for key, check in spec_index.items():
                 if key in dependent_ids:
@@ -733,6 +734,10 @@ def run_full_http_checks(
         if base_check:
             ok = isinstance(init_obj, dict) and "result" in init_obj and "capabilities" in init_obj.get("result", {})
             findings.append(_finding(base_check, ok, json.dumps(init_obj), {"initialize": init_obj}))
+
+        s01 = spec_index.get("S-01")
+        if s01:
+            findings.append(security_checks.check_sampling_controls(init_obj, s01))
 
         def _paginate(
             call: Callable[[str, Dict[str, Any]], Tuple[int, Any]],
