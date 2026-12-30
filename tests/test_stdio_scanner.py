@@ -546,6 +546,68 @@ class TestRunChecksStdio:
         assert x04.status == Outcome.error
 
 
+    @patch('src.mcp_scanner.stdio_scanner.StdioClient')
+    def test_s01_reports_sampling_capability(self, mock_stdio_client, spec_index):
+        mock_client = Mock()
+        mock_client.send_recv.side_effect = [
+            {"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {"sampling": {}}}},
+            {"jsonrpc": "2.0", "id": 2, "result": {"tools": []}},
+        ]
+        mock_client.close.return_value = None
+        mock_stdio_client.return_value = mock_client
+
+        findings = run_checks_stdio(
+            "ignored",
+            {key: spec_index[key] for key in ("BASE-01", "S-01")},
+        )
+        s01 = next(finding for finding in findings if finding.id == "S-01")
+        assert s01.status == Outcome.skipped
+        assert s01.evidence["server_sampling_capability"] is True
+        assert s01.evidence["sampling_capability_known"] is True
+        assert s01.evidence["controls_evaluated"] is False
+        assert "sampling capability advertised" in s01.details
+
+    @patch('src.mcp_scanner.stdio_scanner.StdioClient')
+    def test_s01_reports_absent_sampling_capability(self, mock_stdio_client, spec_index):
+        mock_client = Mock()
+        mock_client.send_recv.side_effect = [
+            {"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {"tools": {}}}},
+            {"jsonrpc": "2.0", "id": 2, "result": {"tools": []}},
+        ]
+        mock_client.close.return_value = None
+        mock_stdio_client.return_value = mock_client
+
+        findings = run_checks_stdio(
+            "ignored",
+            {key: spec_index[key] for key in ("BASE-01", "S-01")},
+        )
+        s01 = next(finding for finding in findings if finding.id == "S-01")
+        assert s01.status == Outcome.skipped
+        assert s01.evidence["server_sampling_capability"] is False
+        assert s01.evidence["sampling_capability_known"] is True
+        assert "not advertised" in s01.details
+
+    @patch('src.mcp_scanner.stdio_scanner.StdioClient')
+    def test_s01_handles_missing_initialize_capabilities(self, mock_stdio_client, spec_index):
+        mock_client = Mock()
+        mock_client.send_recv.side_effect = [
+            {"jsonrpc": "2.0", "id": 1, "result": {}},
+            {"jsonrpc": "2.0", "id": 2, "result": {"tools": []}},
+        ]
+        mock_client.close.return_value = None
+        mock_stdio_client.return_value = mock_client
+
+        findings = run_checks_stdio(
+            "ignored",
+            {key: spec_index[key] for key in ("BASE-01", "S-01")},
+        )
+        s01 = next(finding for finding in findings if finding.id == "S-01")
+        assert s01.status == Outcome.skipped
+        assert s01.evidence["sampling_capability_known"] is False
+        assert s01.evidence["server_sampling_capability"] is None
+        assert "capabilities unavailable" in s01.details
+
+
 class TestGetStdioHealth:
     """Test the get_stdio_health function."""
 
@@ -690,12 +752,12 @@ if __name__ == "__main__":
 
         findings = run_checks_stdio(cmd, spec_index)
 
-        # Should have findings for 14 security checks (A-01 skipped for stdio transport)
-        assert len(findings) == 14
+        # Should have findings for 15 security checks (A-01 skipped for stdio transport)
+        assert len(findings) == 15
 
         # Check that we have the expected check IDs (A-01 excluded for stdio)
         check_ids = {f.id for f in findings}
-        expected_ids = {"BASE-01", "X-01", "P-02", "X-03", "R-01", "R-02", "R-03", "X-02", "A-03", "KF-02", "L-01", "X-04", "P-03", "RC-01"}
+        expected_ids = {"BASE-01", "X-01", "P-02", "X-03", "R-01", "R-02", "R-03", "X-02", "A-03", "KF-02", "L-01", "S-01", "X-04", "P-03", "RC-01"}
         assert check_ids == expected_ids
 
         # A-01 should be skipped (not applicable to local stdio transport)

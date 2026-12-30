@@ -626,6 +626,7 @@
       "title": "Sampling controls (server-requested model calls)",
       "category": "sampling",
       "severity": "medium",
+      "automation": "partial",
       "applies_to": [
         "remote-http",
         "local-stdio"

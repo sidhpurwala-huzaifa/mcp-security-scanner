@@ -391,10 +391,8 @@ def test_all_declared_checks_are_reported(monkeypatch):
     assert "probe-level active" in by_id["A-04"].details
     assert by_id["X-04"].status == Outcome.skipped
     assert "probe-level active" in by_id["X-04"].details
-    missing = {"S-01"}
-    for check_id in missing:
-        assert by_id[check_id].status == Outcome.skipped
-        assert "not implemented" in by_id[check_id].details
+    assert by_id["S-01"].status == Outcome.skipped
+    assert "sampling capability" in by_id["S-01"].details
     for check_id in ("KF-01", "SC-01", "SC-02"):
         assert by_id[check_id].status == Outcome.skipped
         assert "Manual review" in by_id[check_id].details
@@ -701,6 +699,61 @@ def test_x04_tool_failure_is_error(monkeypatch):
     x04 = next(finding for finding in findings if finding.id == "X-04")
     assert x04.status == Outcome.error
     assert "could not be evaluated" in x04.details
+
+
+def _s01_handler(capabilities):
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(404)
+        p = json.loads(request.content)
+        if p["method"] == "initialize":
+            return init_reply(p, {
+                "protocolVersion": "2025-06-18",
+                "capabilities": capabilities,
+                "serverInfo": {"name": "test", "version": "1"},
+            })
+        if p["method"] == "notifications/initialized":
+            return httpx.Response(202)
+        if p["method"] == "tools/list":
+            return reply(p, {"tools": []})
+        return reply(p, {})
+
+    return handler
+
+
+def test_s01_reports_sampling_capability_without_controls(monkeypatch):
+    install(monkeypatch, _s01_handler({"sampling": {}}))
+    spec = load_spec()
+    findings = http_checks.run_full_http_checks(
+        "https://example.test/mcp",
+        {"BASE-01": spec["BASE-01"], "S-01": spec["S-01"]},
+        transport="http",
+    )
+    s01 = next(finding for finding in findings if finding.id == "S-01")
+    assert s01.status == Outcome.skipped
+    assert s01.evidence == {
+        "server_sampling_capability": True,
+        "sampling_capability_known": True,
+        "client_sampling_capability": False,
+        "controls_evaluated": False,
+        "coverage": "partial",
+    }
+    assert "sampling capability advertised" in s01.details
+
+
+def test_s01_reports_absent_sampling_capability(monkeypatch):
+    install(monkeypatch, _s01_handler({"tools": {}}))
+    spec = load_spec()
+    findings = http_checks.run_full_http_checks(
+        "https://example.test/mcp",
+        {"BASE-01": spec["BASE-01"], "S-01": spec["S-01"]},
+        transport="http",
+    )
+    s01 = next(finding for finding in findings if finding.id == "S-01")
+    assert s01.status == Outcome.skipped
+    assert s01.evidence["server_sampling_capability"] is False
+    assert s01.evidence["sampling_capability_known"] is True
+    assert "not advertised" in s01.details
 
 
 # --- #36 templates + pagination -----------------------------------------
@@ -1090,14 +1143,15 @@ def test_list_checks_reports_coverage():
     assert result.exit_code == 0, result.output
     data = json.loads(result.stdout)
     assert data["total"] == 29
-    assert data["implemented"] == 25
+    assert data["implemented"] == 26
     missing = {row["id"] for row in data["checks"] if not row["implemented"]}
-    assert missing == {"KF-01", "S-01", "SC-01", "SC-02"}
+    assert missing == {"KF-01", "SC-01", "SC-02"}
     automation = {row["id"]: row["automation"] for row in data["checks"]}
     assert {
         check_id for check_id, kind in automation.items() if kind == "manual"
     } == {"KF-01", "SC-01", "SC-02"}
     assert automation["A-04"] == "partial"
+    assert automation["S-01"] == "partial"
     assert automation["X-04"] == "partial"
     assert automation["KF-04"] == "automated"
 

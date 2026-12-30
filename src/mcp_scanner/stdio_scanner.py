@@ -350,6 +350,10 @@ def run_checks_stdio(
             if ok:
                 client.send_notification("notifications/initialized")
 
+        s01 = spec_index.get("S-01")
+        if s01:
+            findings.append(security_checks.check_sampling_controls(init_resp, s01))
+
         tools_list = client.send_recv("tools/list", {})
         if _is_process_error(tools_list):
             for check_id in ["X-01", "P-02", "X-03"]:

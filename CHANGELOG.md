@@ -25,6 +25,8 @@
 - X-04 rate-limit/cost-control probe: active bounded burst against a read-only
   tool on HTTP and stdio, reporting 429/limit headers or response hints and
   treating a completed burst with no limit signal as a low-confidence failure.
+- S-01 sampling-capability detection on HTTP and stdio, always reported as
+  partial/unevaluated for HIL, rate-limit, and model-selection controls.
 - Manual-review classification for SC-01, SC-02, and KF-01: reports use a
   distinct manual-review reason, and `list-checks` exposes each check's
   `automation` category.

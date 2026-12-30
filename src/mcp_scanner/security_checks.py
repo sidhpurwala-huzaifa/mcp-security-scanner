@@ -633,6 +633,44 @@ def check_rate_limit_controls(
     )
 
 
+def check_sampling_controls(
+    init_obj: Any,
+    spec: SpecCheck,
+    *,
+    client_advertises_sampling: bool = False,
+) -> Finding:
+    """S-01: detect sampling capability without claiming control coverage."""
+    result = init_obj.get("result") if isinstance(init_obj, dict) else None
+    capabilities = result.get("capabilities") if isinstance(result, dict) else None
+    available = isinstance(capabilities, dict)
+    server_sampling = (
+        "sampling" in capabilities if isinstance(capabilities, dict) else False
+    )
+    evidence = {
+        "server_sampling_capability": server_sampling if available else None,
+        "sampling_capability_known": available,
+        "client_sampling_capability": client_advertises_sampling,
+        "controls_evaluated": False,
+        "coverage": "partial",
+    }
+    if not available:
+        details = (
+            "Skipped: initialize capabilities unavailable; "
+            "sampling controls were not evaluated"
+        )
+    elif server_sampling:
+        details = (
+            "Skipped: sampling capability advertised; HIL gates, rate limits, and "
+            "model-selection controls require manual or interactive review"
+        )
+    else:
+        details = (
+            "Skipped: sampling capability not advertised; "
+            "sampling flow was not exercised"
+        )
+    return _skipped_finding(spec, details, evidence)
+
+
 def check_indirect_prompt_injection(
     resources: list[dict[str, Any]],
     tools: list[dict[str, Any]],
