@@ -20,7 +20,7 @@ body:
     id: version
     attributes:
       label: Scanner version
-      placeholder: "0.1.5"
+      placeholder: "0.1.6"
   - type: dropdown
     id: transport
     attributes:
