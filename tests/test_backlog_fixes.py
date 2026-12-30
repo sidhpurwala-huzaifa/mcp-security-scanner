@@ -1066,7 +1066,7 @@ def test_sarif_report_shape():
         _failed_finding(),
         Finding(id="BASE-01", title="Base", category="baseline", severity="info", status="error", details="init failed"),
         Finding(id="X-02", title="Skip", category="tools", severity="critical", status="skipped", details="skipped"),
-    ], scanner_version="0.1.5")
+    ], scanner_version="0.1.6")
     doc = build_sarif(report)
     assert doc["version"] == "2.1.0"
     run = doc["runs"][0]
@@ -1121,12 +1121,12 @@ def test_report_metadata_duration_and_schema():
         "https://example.test/mcp",
         [_failed_finding(), Finding(id="X-02", title="Skip", category="tools", severity="low", status="skipped")],
         started_at=started, finished_at=datetime.now(timezone.utc),
-        scanner_version="0.1.5", spec_version="1.0.0", spec_sha256="abc", transport="http",
+        scanner_version="0.1.6", spec_version="1.0.0", spec_sha256="abc", transport="http",
         probes=[{"method": "tools/call"}],
     )
     data = json.loads(report.model_dump_json())
     assert data["duration_ms"] > 0
-    assert data["scanner_version"] == "0.1.5" and data["spec_version"] == "1.0.0"
+    assert data["scanner_version"] == "0.1.6" and data["spec_version"] == "1.0.0"
     schema = json.loads((pkg_files("mcp_scanner") / "report.schema.json").read_text())
     Draft202012Validator(schema).validate(data)
 
